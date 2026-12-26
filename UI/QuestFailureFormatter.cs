@@ -37,7 +37,7 @@ namespace ObjectsPreview.UI
 
             return lines.Count == 0
                 ? string.Empty
-                : "<color=#E06A52>任务失败条件：</color>\n" +
+                : UiText.FailTag +
                     string.Join("\n", lines.ToArray());
         }
 
@@ -59,13 +59,13 @@ namespace ObjectsPreview.UI
         private static string FormatUseItemRule(QuestFailureRulePreview rule)
         {
             string target = AllTargetsAreMedical(rule.TargetIds)
-                ? "使用任一医疗/恢复类物品"
-                : "使用任一禁用物品";
+                ? UiText.MedicalFailure
+                : UiText.ItemFailure;
             string count = rule.TargetIds.Count > 0
-                ? "（" + rule.TargetIds.Count + " 种）"
+                ? string.Format(UiText.ItemTypes, rule.TargetIds.Count)
                 : string.Empty;
             return "• " + target + count +
-                (rule.RequiredCount > 1 ? "，累计 " + rule.RequiredCount + " 次即失败" : "即失败");
+                (rule.RequiredCount > 1 ? string.Format(UiText.FailsAt, rule.RequiredCount) : UiText.Fails);
         }
 
         private static string FormatKillRule(QuestFailureRulePreview rule)
@@ -81,9 +81,9 @@ namespace ObjectsPreview.UI
             }
             string target = names.Count > 0
                 ? string.Join(" / ", names.ToArray())
-                : "指定目标";
+                : UiText.SpecifiedTarget;
             return string.Format(
-                "• 击杀 {0} × {1} 即失败",
+                UiText.KillFailure,
                 target,
                 Math.Max(1, rule.RequiredCount));
         }
@@ -96,7 +96,7 @@ namespace ObjectsPreview.UI
                 AddUnique(statuses, LocalizeExitStatus(rule.ExitStatuses[i]));
             }
             return statuses.Count > 0
-                ? "• 以 " + string.Join(" / ", statuses.ToArray()) + " 结束战局即失败"
+                ? string.Format(UiText.ExitFailure, string.Join(" / ", statuses.ToArray()))
                 : string.Empty;
         }
 
@@ -160,12 +160,12 @@ namespace ObjectsPreview.UI
         {
             switch (status)
             {
-                case "Survived": return "幸存";
-                case "Runner": return "匆忙撤离";
-                case "Killed": return "阵亡";
-                case "Left": return "中途离开";
-                case "MissingInAction": return "行动中失踪";
-                case "Transit": return "转移";
+                case "Survived": return UiText.Survived;
+                case "Runner": return UiText.RunThrough;
+                case "Killed": return UiText.Killed;
+                case "Left": return UiText.LeftRaid;
+                case "MissingInAction": return UiText.Missing;
+                case "Transit": return UiText.Transit;
                 default: return status;
             }
         }

@@ -1,13 +1,15 @@
 {
-  // 原版 SPT 4.1 任务数据库中 Kill/Shot + InZone 使用的区域 ID。
+  // SPT 5.0 InZone 区域，同时保留旧任务和活动使用的区域 ID。
   // 进入地图后客户端会在已加载的 TriggerWithId 中匹配这些 ID；无需接受任务。
-  "source": "SPT 4.1 quests.json",
-  "generated": "2026-09-07",
+  "source": "SPT 5.0 quests.json",
   "zoneIds": [
     "eger_barracks_area_1",
     "eger_barracks_area_2",
     "huntsman_013",
     "huntsman_020",
+    "jaegar_collection_point_lighthouse",
+    "jaegar_collection_point_rezerve_base",
+    "jaegar_pest_control",
     "kill_in_forest_customs",
     "kill_in_forest_lighthouse",
     "kill_in_forest_shoreline",
@@ -16,6 +18,8 @@
     "Killnewoil",
     "Killoldoil",
     "lijnik_storage_area_1",
+    "long_road_kills",
+    "mechanik_exit_area_1",
     "Marafon_kill_village_lighthouse",
     "marafon_kill_village_shoreline",
     "meh_44_eastLight_kill",
@@ -31,6 +35,9 @@
     "prapor_27_2",
     "prapor_27_3",
     "prapor_hq_area_check_1",
+    "prapor_outposts",
+    "q14_10_kill_ice",
+    "woods_kills_northwest",
     "q14_10_kill",
     "qlight_br_secure_road",
     "qlight_pc1_ucot_kill",

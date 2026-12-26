@@ -62,6 +62,14 @@ namespace ObjectsPreview.UI
             button.sizeDelta = new Vector2(size, size);
             int reference = Mathf.Max(0, host.GetSiblingIndex() - column);
             slot.SetSiblingIndex(slot.GetSiblingIndex() < reference ? Mathf.Max(0, reference - 1) : reference);
+            if (_sourceIcon == null)
+            {
+                float width = size * host.localScale.x;
+                slot.anchoredPosition = host.anchoredPosition + Vector2.right *
+                    (host.sizeDelta.x * host.localScale.x * 0.5f + ObjectiveButtonLayout.Gap +
+                     width * 0.5f + column * (width + ObjectiveButtonLayout.Gap));
+                return;
+            }
             if (host.parent.GetComponent<LayoutGroup>() != null)
             {
                 LayoutElement layout = slot.GetComponent<LayoutElement>() ?? slot.gameObject.AddComponent<LayoutElement>();
@@ -80,7 +88,7 @@ namespace ObjectsPreview.UI
         {
             PrepareTypeButton("i", new Color(0.20f, 0.20f, 0.20f, 0.94f));
             _input.Configure(ShowCurrentTooltip, null, () => BuildComposedTooltip(
-                _model != null ? _model.Description : string.Empty));
+                new TooltipContent(_model?.Composition?.Root?.DisplayName)));
         }
 
         private Sprite TryGetNativeQuestIcon()
@@ -98,9 +106,23 @@ namespace ObjectsPreview.UI
             }
         }
 
+        private float ItemSlotSize
+        {
+            get
+            {
+#if IL2CPP
+                // Story objectives can use the dedicated overlay or a nested native quest row.
+                return Settings.CellSizeFor(_view is EFT.UI.Quests.MainQuestTaskView ||
+                    (_view != null && _view.GetComponentInParent<EFT.UI.Quests.MainQuestTaskView>() != null));
+#else
+                return Settings.CellSizeFor(false);
+#endif
+            }
+        }
+
         private void PrepareRewardStyleCell()
         {
-            float size = Settings.CellSize;
+            float size = ItemSlotSize;
             _hostIcon.gameObject.SetActive(true);
             ConfigurePreviewHost(size);
 
@@ -123,7 +145,7 @@ namespace ObjectsPreview.UI
             _itemImage.raycastTarget = false;
             ConfigureItemImageScale();
 
-            TMP_Text styleSource = _view._description;
+            TMP_Text styleSource = _description;
             _countText = EnsureText(CountTextName, styleSource, TextAlignmentOptions.BottomRight, 13f, Color.white);
             _moreText = EnsureText(MoreTextName, styleSource, TextAlignmentOptions.TopRight, 13f, new Color(0.95f, 0.82f, 0.35f));
             _firIcon = EnsureImage(FirIconName, 0f);
@@ -197,7 +219,7 @@ namespace ObjectsPreview.UI
 
             _typeText = EnsureText(
                 TypeTextName,
-                _view._description,
+                _description,
                 TextAlignmentOptions.Center,
                 Mathf.Clamp(size * 0.6f, 18f, 32f),
                 Color.white);
@@ -242,6 +264,14 @@ namespace ObjectsPreview.UI
             RectTransform rect = _hostIcon.rectTransform;
             rect.sizeDelta = new Vector2(size, size);
 
+            if (_sourceIcon == null)
+            {
+                // A dedicated story slot is already positioned relative to the title.
+                rect.anchoredPosition = Vector2.zero;
+                rect.localScale = Vector3.one;
+                return;
+            }
+
             LayoutGroup layout = rect.parent != null ? rect.parent.GetComponent<LayoutGroup>() : null;
             if (layout != null)
             {
@@ -271,7 +301,7 @@ namespace ObjectsPreview.UI
             // Some quest objective rows position their children manually instead of
             // using a LayoutGroup. Mirror the native icon's anchors and place the
             // independent preview immediately to its left without moving that icon.
-            RectTransform sourceRect = _view._icon.rectTransform;
+            RectTransform sourceRect = _sourceIcon.rectTransform;
             rect.anchorMin = sourceRect.anchorMin;
             rect.anchorMax = sourceRect.anchorMax;
             rect.pivot = sourceRect.pivot;

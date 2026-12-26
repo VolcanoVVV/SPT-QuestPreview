@@ -16,7 +16,7 @@ namespace ObjectsPreview.UI
         private static GameObject _current;
 
         internal static void Show(
-            string content,
+            TooltipContent content,
             TMP_Text styleSource,
             RectTransform anchor,
             Sprite conditionIcon,
@@ -25,7 +25,7 @@ namespace ObjectsPreview.UI
             Hide();
             UnifiedObjectiveTooltip.Hide();
             CombatObjectiveTooltip.Hide();
-            if (string.IsNullOrWhiteSpace(content) || anchor == null)
+            if (content == null || anchor == null)
             {
                 return;
             }
@@ -36,7 +36,9 @@ namespace ObjectsPreview.UI
             }
 
             _current = TooltipFrame.Create("ObjectsPreview.AreaObjectiveTooltip", canvas);
-            _current.AddComponent<AreaObjectiveTooltipView>().Initialize(
+            AreaObjectiveTooltipView view = _current.GetComponent<AreaObjectiveTooltipView>() ??
+                _current.AddComponent<AreaObjectiveTooltipView>();
+            view.Initialize(
                 content,
                 styleSource,
                 conditionIcon,
@@ -51,7 +53,7 @@ namespace ObjectsPreview.UI
             }
             GameObject old = _current;
             _current = null;
-            UnityEngine.Object.Destroy(old);
+            TooltipFrame.Release(old);
         }
 
         internal static void Shutdown()
@@ -59,7 +61,7 @@ namespace ObjectsPreview.UI
             Hide();
         }
 
-        private sealed class AreaObjectiveTooltipView : MonoBehaviour
+        private sealed class AreaObjectiveTooltipView : MonoBehaviour, ITooltipPooledView, ITooltipRuntimeTick
         {
 #if IL2CPP
             public AreaObjectiveTooltipView(System.IntPtr pointer) : base(pointer) { }
@@ -70,13 +72,24 @@ namespace ObjectsPreview.UI
             private int _pageIndex;
             private float _nextRotation;
 
+            public void ResetForReuse()
+            {
+                _pages.Clear();
+                _pageIndex = 0;
+                _nextRotation = 0f;
+            }
+
+            private void OnEnable() => TooltipRuntimeScheduler.Register(this);
+
+            private void OnDisable() => TooltipRuntimeScheduler.Unregister(this);
+
             internal void Initialize(
-                string content,
+                TooltipContent content,
                 TMP_Text styleSource,
                 Sprite conditionIcon,
                 IList<ObjectiveAreaPreview> areas)
             {
-                RectTransform panel = transform as RectTransform;
+                RectTransform panel = GetComponent<RectTransform>();
                 Canvas canvas = GetComponentInParent<Canvas>();
                 Vector2 available = TooltipFrame.Available(canvas);
                 float width = TooltipLayout.Width(available.x, 550f);
@@ -116,7 +129,7 @@ namespace ObjectsPreview.UI
                         46f,
                         new Color(1f, 0.62f, 0.22f));
                     Stretch(fallback.rectTransform);
-                    fallback.text = "炮击";
+                    fallback.text = UiText.Shelling;
                 }
                 TMP_Text primaryCaption = CreateText(
                     "Caption",
@@ -130,7 +143,7 @@ namespace ObjectsPreview.UI
                 primaryCaption.rectTransform.pivot = new Vector2(0.5f, 0f);
                 primaryCaption.rectTransform.sizeDelta = new Vector2(0f, 34f);
                 primaryCaption.rectTransform.anchoredPosition = new Vector2(0f, 12f);
-                primaryCaption.text = "炮击环境条件";
+                primaryCaption.text = UiText.UnderFire;
 
                 if (areas != null)
                 {
@@ -150,7 +163,7 @@ namespace ObjectsPreview.UI
                     _nextRotation = Time.unscaledTime + Settings.ItemRotationInterval;
                 }
 
-                Split(content, out string titleText, out string bodyText);
+                string titleText = content.Title;
                 RectTransform details = CreateRect("Details", panel);
                 details.anchorMin = Vector2.zero;
                 details.anchorMax = Vector2.one;
@@ -187,42 +200,20 @@ namespace ObjectsPreview.UI
                 divider.rectTransform.anchoredPosition = new Vector2(0f, -46f);
                 divider.color = new Color(0.52f, 0.50f, 0.42f, 0.7f);
 
-                TMP_Text body = CreateText(
-                    "Body",
-                    details,
-                    font,
-                    TextAlignmentOptions.TopLeft,
-                    17f,
-                    new Color(0.90f, 0.90f, 0.87f));
-                body.text = bodyText;
-                float textHeight = TooltipFrame.Measure(body, details.rect.width);
-                TooltipFrame.Clip(details, body.rectTransform, textHeight, 0f, 0f, 56f, 0f);
+                TooltipBody.Create(panel, content, font, details.rect.width).Mount(details, 0f, 0f, 56f, 0f);
             }
 
-            private void Update()
+            public void TickRuntime()
             {
-                if (_pages.Count <= 1 || Time.unscaledTime < _nextRotation)
+                int step = ObjectiveCellInput.PageStep;
+                if (_pages.Count <= 1 || (step == 0 && (!ObjectiveCellInput.AutoRotate || Time.unscaledTime < _nextRotation)))
                 {
                     return;
                 }
                 _pages[_pageIndex].SetActive(false);
-                _pageIndex = (_pageIndex + 1) % _pages.Count;
+                _pageIndex = HoverState.NextPage(_pageIndex, _pages.Count, step);
                 _pages[_pageIndex].SetActive(true);
                 _nextRotation = Time.unscaledTime + Settings.ItemRotationInterval;
-            }
-
-            private static void Split(string content, out string title, out string body)
-            {
-                string normalized = (content ?? string.Empty).Replace("\r\n", "\n");
-                int newline = normalized.IndexOf('\n');
-                if (newline < 0)
-                {
-                    title = normalized.Trim();
-                    body = string.Empty;
-                    return;
-                }
-                title = normalized.Substring(0, newline).Trim();
-                body = normalized.Substring(newline + 1).Trim();
             }
 
             private static RectTransform CreateRect(string name, Transform parent)

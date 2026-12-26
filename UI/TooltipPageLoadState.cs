@@ -11,6 +11,14 @@ namespace ObjectsPreview.UI
         private float _nextRotation;
         internal int Version { get; private set; }
 
+        internal void Reset()
+        {
+            _pending = 0;
+            _deadline = 0f;
+            _nextRotation = 0f;
+            Version++;
+        }
+
         internal int Begin(int count, float now, float interval)
         {
             Version++;

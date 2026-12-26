@@ -8,20 +8,21 @@ namespace ObjectsPreview.Conditions
     internal sealed class ConditionTemplateDescriptor
     {
         internal readonly string TypeName;
-        internal readonly string DisplayName;
+        private readonly Func<string> _displayName;
+        internal string DisplayName => _displayName();
         internal readonly ObjectiveConditionRole Role;
         internal readonly int Priority;
         internal readonly bool IsStructural;
 
         internal ConditionTemplateDescriptor(
             string typeName,
-            string displayName,
+            Func<string> displayName,
             ObjectiveConditionRole role,
             int priority,
             bool isStructural = false)
         {
             TypeName = typeName;
-            DisplayName = displayName;
+            _displayName = displayName;
             Role = role;
             Priority = priority;
             IsStructural = isStructural;
@@ -41,48 +42,55 @@ namespace ObjectsPreview.Conditions
 
         static ConditionTemplateRegistry()
         {
-            Register("CounterCreator", "复合目标", ObjectiveConditionRole.Structural, 100, true);
-            Register("CompleteCondition", "前置目标", ObjectiveConditionRole.Dependency, 15, true);
+            Register("CounterCreator", () => UiText.Combined, ObjectiveConditionRole.Structural, 100, true);
+            Register("CompleteCondition", () => UiText.Prerequisite, ObjectiveConditionRole.Dependency, 15, true);
 
-            Register("Kills", "击杀", ObjectiveConditionRole.Primary, 30);
-            Register("Shots", "命中部位", ObjectiveConditionRole.Primary, 30);
-            Register("CompletableItem", "完成物品目标", ObjectiveConditionRole.Primary, 30);
-            Register("HasItem", "持有物品", ObjectiveConditionRole.Primary, 30);
-            Register("LocationTrigger", "地点触发器", ObjectiveConditionRole.Location, 51);
-            Register("SearchAndDestroy", "搜索并摧毁", ObjectiveConditionRole.Primary, 30);
-            Register("FindItem", "寻找物品", ObjectiveConditionRole.Primary, 30);
-            Register("HandoverItem", "上交物品", ObjectiveConditionRole.Primary, 30);
-            Register("WeaponAssembly", "武器组装", ObjectiveConditionRole.Primary, 30);
-            Register("SellItemToTrader", "向商人出售", ObjectiveConditionRole.Primary, 30);
-            Register("VisitPlace", "到达地点", ObjectiveConditionRole.Primary, 30);
-            Register("LeaveItemAtLocation", "放置物品", ObjectiveConditionRole.Primary, 30);
-            Register("PlaceBeacon", "安装标记器", ObjectiveConditionRole.Primary, 30);
-            Register("LaunchFlare", "发射信号弹", ObjectiveConditionRole.Primary, 30);
-            Register("ExitName", "指定撤离点", ObjectiveConditionRole.Primary, 32);
-            Register("ExitStatus", "撤离结果", ObjectiveConditionRole.Primary, 32);
-            Register("Quest", "关联任务", ObjectiveConditionRole.Progress, 35);
-            Register("Skill", "技能等级", ObjectiveConditionRole.Progress, 35);
-            Register("Level", "角色等级", ObjectiveConditionRole.Progress, 35);
-            Register("PrestigeLevel", "转生等级", ObjectiveConditionRole.Progress, 35);
-            Register("TraderLoyalty", "商人忠诚等级", ObjectiveConditionRole.Progress, 35);
-            Register("TraderStanding", "商人信誉", ObjectiveConditionRole.Progress, 35);
-            Register("HideoutArea", "藏身处设施", ObjectiveConditionRole.Progress, 35);
-            Register("GlobalVariableValue", "系统进度", ObjectiveConditionRole.Progress, 35);
-            Register("ArenaGameMode", "竞技场模式", ObjectiveConditionRole.Primary, 35);
-            Register("ArenaMatchPlace", "竞技场名次", ObjectiveConditionRole.Progress, 36);
-            Register("ArenaPlayerInTeamPlace", "竞技场队内名次", ObjectiveConditionRole.Progress, 36);
-            Register("UnderArtilleryFire", "炮击环境", ObjectiveConditionRole.Status, 38);
+            Register("Kills", () => UiText.Kill, ObjectiveConditionRole.Primary, 30);
+            Register("Shots", () => UiText.HitParts, ObjectiveConditionRole.Primary, 30);
+            Register("CompletableItem", () => UiText.CompleteItem, ObjectiveConditionRole.Primary, 30);
+            Register("HasItem", () => UiText.Possess, ObjectiveConditionRole.Primary, 30);
+            Register("LocationTrigger", () => UiText.LocationTrigger, ObjectiveConditionRole.Location, 51);
+            Register("SearchAndDestroy", () => UiText.Destroy, ObjectiveConditionRole.Primary, 30);
+            Register("ExamineItem", () => UiText.Examine, ObjectiveConditionRole.Primary, 30);
+            Register("TransitionLocation", () => UiText.Transition, ObjectiveConditionRole.Location, 50);
+            Register("Zone", () => UiText.QuestArea, ObjectiveConditionRole.Location, 51);
+            Register("FindItem", () => UiText.FindItem, ObjectiveConditionRole.Primary, 30);
+            Register("HandoverItem", () => UiText.Handover, ObjectiveConditionRole.Primary, 30);
+            Register("WeaponAssembly", () => UiText.Assembly, ObjectiveConditionRole.Primary, 30);
+            Register("SellItemToTrader", () => UiText.Sell, ObjectiveConditionRole.Primary, 30);
+            Register("VisitPlace", () => UiText.Visit, ObjectiveConditionRole.Primary, 30);
+            Register("LeaveItemAtLocation", () => UiText.Place, ObjectiveConditionRole.Primary, 30);
+            Register("PlaceBeacon", () => UiText.Beacon, ObjectiveConditionRole.Primary, 30);
+            Register("LaunchFlare", () => UiText.Flare, ObjectiveConditionRole.Primary, 30);
+            Register("ExitName", () => UiText.RequiredExit, ObjectiveConditionRole.Primary, 32);
+            Register("ExitStatus", () => UiText.ExitStatus, ObjectiveConditionRole.Primary, 32);
+            Register("Quest", () => UiText.RelatedQuest, ObjectiveConditionRole.Progress, 35);
+            Register("Skill", () => UiText.SkillLevel, ObjectiveConditionRole.Progress, 35);
+            Register("Level", () => UiText.PlayerLevel, ObjectiveConditionRole.Progress, 35);
+            Register("PrestigeLevel", () => UiText.Prestige, ObjectiveConditionRole.Progress, 35);
+            Register("TraderLoyalty", () => UiText.Loyalty, ObjectiveConditionRole.Progress, 35);
+            Register("TraderStanding", () => UiText.Standing, ObjectiveConditionRole.Progress, 35);
+            Register("HideoutArea", () => UiText.Facility, ObjectiveConditionRole.Progress, 35);
+            Register("GlobalVariableValue", () => UiText.SystemProgress, ObjectiveConditionRole.Progress, 35);
+            Register("ArenaGameMode", () => UiText.ArenaMode, ObjectiveConditionRole.Primary, 35);
+            Register("ArenaMatchPlace", () => UiText.ArenaPlace, ObjectiveConditionRole.Progress, 36);
+            Register("ArenaPlayerInTeamPlace", () => UiText.ArenaTeamPlace, ObjectiveConditionRole.Progress, 36);
+            Register("UnderArtilleryFire", () => UiText.Artillery, ObjectiveConditionRole.Status, 38);
 
-            Register("Location", "地图", ObjectiveConditionRole.Location, 50);
-            Register("InZone", "限定区域", ObjectiveConditionRole.Location, 51);
-            Register("Equipment", "装备限制", ObjectiveConditionRole.Equipment, 60);
-            Register("HealthEffect", "身体状态", ObjectiveConditionRole.Status, 65);
-            Register("HealthBuff", "增益状态", ObjectiveConditionRole.Status, 65);
-            Register("Time", "持续时间", ObjectiveConditionRole.Time, 66);
-            Register("UseItem", "使用物品", ObjectiveConditionRole.Target, 55);
+            Register("Location", () => UiText.Map, ObjectiveConditionRole.Location, 50);
+            Register("InZone", () => UiText.RestrictedArea, ObjectiveConditionRole.Location, 51);
+            Register("Equipment", () => UiText.GearRestrictions, ObjectiveConditionRole.Equipment, 60);
+            Register("HealthEffect", () => UiText.BodyStatus, ObjectiveConditionRole.Status, 65);
+            Register("HealthBuff", () => UiText.Buff, ObjectiveConditionRole.Status, 65);
+            Register("Time", () => UiText.Duration, ObjectiveConditionRole.Time, 66);
+            Register("UseItem", () => UiText.Use, ObjectiveConditionRole.Target, 55);
         }
 
         internal static IEnumerable<ConditionTemplateDescriptor> All => Templates.Values;
+
+        internal static string Label(string name) =>
+            Templates.TryGetValue(Normalize(name), out var descriptor)
+                ? descriptor.DisplayName : ExtensionName(Normalize(name));
 
         internal static bool TryGet(Condition condition, out ConditionTemplateDescriptor descriptor)
         {
@@ -97,7 +105,7 @@ namespace ObjectsPreview.Conditions
         internal static ObjectiveConditionComposition Build(Quest quest, Condition root)
         {
             var composition = new ObjectiveConditionComposition();
-            var visited = new HashSet<Condition>();
+            var visited = new HashSet<(Condition, ObjectiveConditionScope)>();
             composition.Root = BuildNode(
                 root,
                 ObjectiveConditionScope.Completion,
@@ -147,9 +155,9 @@ namespace ObjectsPreview.Conditions
             Condition condition,
             ObjectiveConditionScope scope,
             ObjectiveConditionComposition composition,
-            HashSet<Condition> visited)
+            HashSet<(Condition, ObjectiveConditionScope)> visited)
         {
-            if (condition == null || !visited.Add(condition))
+            if (condition == null || !visited.Add((condition, scope)))
             {
                 return null;
             }
@@ -160,7 +168,7 @@ namespace ObjectsPreview.Conditions
             {
                 Condition = condition,
                 TypeName = typeName,
-                DisplayName = known ? descriptor.DisplayName : typeName,
+                DisplayName = known ? descriptor.DisplayName : ExtensionName(typeName),
                 Role = known ? descriptor.Role : ObjectiveConditionRole.Unknown,
                 Scope = scope,
                 Priority = known ? descriptor.Priority : 90,
@@ -169,9 +177,9 @@ namespace ObjectsPreview.Conditions
             };
 
             AddNode(composition, node);
-            if (!known)
+            if (!known && scope != ObjectiveConditionScope.Visibility)
             {
-                AddUnique(composition.UnknownConditionTypes, typeName);
+                AddUnique(composition.UnknownConditionTypes, node.DisplayName);
             }
 
             foreach (Condition child in DirectChildren(condition))
@@ -202,6 +210,23 @@ namespace ObjectsPreview.Conditions
             return node;
         }
 
+        // Generic descriptions are deliberately distinct from specialized templates.
+        internal static string ExtensionName(string name) => name switch
+        {
+            "TransitionLocation" => UiText.Transition, "Zone" => UiText.QuestArea, "ExamineItem" => UiText.Examine,
+            "Experience" => UiText.Experience, "LevelInGameMode" => UiText.ModeLevel, "QuestTime" => UiText.QuestTime,
+            "Statistic" => UiText.Statistic, "Health" => UiText.Health, "AchievementUnlocked" => UiText.Achievement,
+            "Block" => UiText.Block, "LeagueRank" => UiText.League, "SelectModifiers" => UiText.Modifiers,
+            "ArenaBattlePassProgressionLevel" => UiText.PassLevel, "ArenaBattlePassUnlockedItems" => UiText.PassItems,
+            "ArenaDeathCount" => UiText.Deaths, "ArenaEnemyPreset" => UiText.EnemyPreset,
+            "ArenaPlayerAction" => UiText.ArenaAction, "ArenaPlayerPreset" => UiText.PlayerPreset,
+            "ArenaPreset" => UiText.ArenaPreset, "ArenaRankingMode" => UiText.Ranked,
+            "ArenaRatingPointsCount" => UiText.Rating, "ArenaRoundCount" => UiText.Rounds,
+            "ArenaRoundPlace" => UiText.RoundPlace, "ArenaRoundResult" => UiText.RoundResult,
+            "Hit" => UiText.Hit, "Item" => UiText.ItemRestrictions, "OneTarget" => UiText.SingleTarget,
+            "MultipleTargets" => UiText.MultipleTargets, _ => name
+        };
+
         private static void AddNode(
             ObjectiveConditionComposition composition,
             ObjectiveConditionNode node)
@@ -222,7 +247,7 @@ namespace ObjectsPreview.Conditions
 
         private static void Register(
             string typeName,
-            string displayName,
+            Func<string> displayName,
             ObjectiveConditionRole role,
             int priority,
             bool structural = false)
@@ -248,7 +273,7 @@ namespace ObjectsPreview.Conditions
         {
             if (string.IsNullOrEmpty(value))
             {
-                value = "未知条件";
+                value = UiText.UnknownCondition;
             }
             if (!values.Exists(existing => string.Equals(
                 existing,

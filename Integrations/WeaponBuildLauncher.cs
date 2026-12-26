@@ -23,26 +23,26 @@ namespace ObjectsPreview.Integrations
             InventoryController inventoryController = itemController as InventoryController;
             if (recommendation == null || string.IsNullOrEmpty(recommendation.WeaponTemplateId))
             {
-                message = "该目标没有可用的推荐配装。";
+                message = UiText.NoBuild;
                 return false;
             }
             if (inventoryController == null || ItemUiContext.Instance == null || ItemUiContext.Instance.Session == null)
             {
-                message = "当前页面尚未准备好仓库或会话数据。";
+                message = UiText.StashNotReady;
                 return false;
             }
             if (TryGetWorkbenchUnlocked(out bool unlocked) && !unlocked)
             {
-                message = "需要先在藏身处建造工作台，才能打开武器构建界面。";
+                message = UiText.Workbench;
                 return false;
             }
 
             try
             {
-                Item build = CreateRecommendedBuild(recommendation, out WeaponBuildReport report);
+                Item build = CreateRecommendedBuild(recommendation, out WeaponBuildReport report, inventoryController);
                 if (build == null)
                 {
-                    message = "无法创建推荐武器，详细原因已写入日志。";
+                    message = UiText.BuildError;
                     return false;
                 }
 
@@ -68,14 +68,14 @@ namespace ObjectsPreview.Integrations
             catch (Exception ex)
             {
                 ObjectsPreviewPlugin.LogError("Unable to open recommended weapon build: " + ex);
-                message = "打开武器构建界面失败，详细原因已写入日志。";
+                message = UiText.PresetError;
                 return false;
             }
         }
 
         internal static Item CreateRecommendedBuild(
             WeaponBuildRecommendation recommendation,
-            out WeaponBuildReport report)
+            out WeaponBuildReport report, InventoryController inventory = null)
         {
             report = new WeaponBuildReport();
             if (recommendation == null)
@@ -88,7 +88,7 @@ namespace ObjectsPreview.Integrations
             Item build = factory.GetPresetItem(recommendation.WeaponTemplateId);
             if (!(build is CompoundItem))
             {
-                report.Failure = "枪体预设不可用于组装";
+                report.Failure = UiText.InvalidPreset;
                 return null;
             }
 
@@ -158,6 +158,28 @@ namespace ObjectsPreview.Integrations
             }
             while (progressed && pass <= requiredIds.Count);
 
+#if IL2CPP
+            if (Settings.WeaponAnalysis)
+            {
+                // A bounded second pass uses fresh virtual items only. A live stash
+                // item can affect ranking but is never attached to the preview.
+                int budget = 96;
+                foreach (string id in requiredIds)
+                {
+                    if (budget <= 0 || ContainsTemplate(build, id) || failures.ContainsKey(id) ||
+                        !parts.TryGetValue(id, out Item part) || part == null) continue;
+                    try
+                    {
+                        string adapter = TryBridgeSlot(factory, (CompoundItem)build, part, required, inventory, ref budget);
+                        if (adapter != null) report.Adapters.Add(adapter);
+                    }
+                    catch (Exception ex)
+                    {
+                        ObjectsPreviewPlugin.LogDebug("Skipping optional mount search: " + ex.Message);
+                    }
+                }
+            }
+#endif
             foreach (string templateId in requiredIds)
             {
                 if (ContainsTemplate(build, templateId))
@@ -185,6 +207,71 @@ namespace ObjectsPreview.Integrations
             }
             return build;
         }
+
+#if IL2CPP
+        private static string TryBridgeSlot(ItemFactory factory, CompoundItem root, Item part,
+            HashSet<string> required, InventoryController inventory, ref int budget)
+        {
+            var candidates = new List<(Slot Slot, string Id, bool Owned, int Price)>();
+            var templates = factory.ItemTemplates;
+            if (templates == null) return null;
+            foreach (Slot socket in root.AllSlots)
+            {
+                if (budget <= 0 || candidates.Count >= 8) break;
+                if (socket == null || socket.ContainedItem != null || socket.Filters == null) continue;
+                foreach (var filter in socket.Filters)
+                {
+                    if (budget <= 0 || candidates.Count >= 8) break;
+                    if (filter?.Filter == null) continue;
+                    foreach (var templateId in filter.Filter)
+                    {
+                        if (budget-- <= 0 || candidates.Count >= 8) break;
+                        string id = templateId;
+                        if (string.IsNullOrWhiteSpace(id) || required.Contains(id) ||
+                            !templates.TryGetValue(templateId, out var template)) continue;
+                        var mount = template?.TryCast<ModTemplate>();
+                        if (mount?.Slots == null || !AcceptsPart(mount, part.StringTemplateId)) continue;
+                        bool owned = inventory?.Inventory?.GetAllItemByTemplate(id)?.Any() == true;
+                        candidates.Add((socket, id, owned, mount.CreditsPrice));
+                    }
+                }
+            }
+            foreach (var choice in candidates.OrderByDescending(c => c.Owned)
+                .ThenBy(c => c.Price > 0 ? c.Price : int.MaxValue).ThenBy(c => c.Id, StringComparer.Ordinal))
+            {
+                var mount = factory.GetPresetItem(choice.Id)?.TryCast<CompoundItem>();
+                if (mount == null || choice.Slot.ContainedItem != null || !choice.Slot.CheckCompatibility(mount)) continue;
+                Slot target = FindCompatibleSlot(mount, part, required, false);
+                if (target == null || !choice.Slot.AddWithoutRestrictions(mount).Succeeded) continue;
+                bool attached = false;
+                try
+                {
+                    attached = target.CheckCompatibility(part) && target.AddWithoutRestrictions(part).Succeeded;
+                    if (attached) return choice.Id;
+                }
+                finally
+                {
+                    if (!attached) choice.Slot.RemoveItemWithoutRestrictions();
+                }
+            }
+            return null;
+        }
+
+        private static bool AcceptsPart(ModTemplate mount, string part)
+        {
+            foreach (Slot slot in mount.Slots)
+            {
+                if (slot?.Filters == null) continue;
+                foreach (var filter in slot.Filters)
+                {
+                    if (filter?.Filter == null) continue;
+                    foreach (var id in filter.Filter)
+                        if (string.Equals((string)id, part, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+#endif
 
         private static List<string> NormalizeRequiredParts(IList<string> parts)
         {

@@ -16,6 +16,7 @@ using EFT.Trading;
 using EFT.UI;
 using EFT.UI.Screens;
 using ObjectsPreview.Conditions;
+using ObjectsPreview.UI;
 using UnityEngine;
 
 namespace ObjectsPreview.Integrations
@@ -56,6 +57,7 @@ namespace ObjectsPreview.Integrations
 
         private static void TryRemoveTemporaryMarker()
         {
+            StopFocusGlow();
             if (_temporaryMarker == null || _temporaryMarkerMapView == null)
             {
                 _temporaryMarker = null;
@@ -152,8 +154,8 @@ namespace ObjectsPreview.Integrations
                         ? new Color(1f, 0.13f, 0.055f, 0.98f)
                         : new Color(1f, 0.66f, 0.10f, 0.96f);
 
-                float zoom = ReadFloatProperty(mapView, "ZoomCurrent");
-                float strokeWidth = 2.5f / Mathf.Max(zoom, 0.01f);
+                float zoom = Mathf.Abs(markerContainer.transform.lossyScale.x);
+                float strokeWidth = Mathf.Clamp(2.5f / Mathf.Max(zoom, 0.1f), 0.2f, 8f);
                 for (int i = 0; i < area.Shapes.Count; i++)
                 {
                     ObjectiveAreaShape shape = area.Shapes[i];
@@ -166,6 +168,7 @@ namespace ObjectsPreview.Integrations
                         "Zone" + i,
                         typeof(RectTransform),
                         typeof(CanvasRenderer),
+                        typeof(UnityEngine.UI.Image),
                         typeof(ObjectsPreview.UI.AreaPolygonGraphic));
                     shapeObject.layer = markerContainer.layer;
                     shapeObject.transform.SetParent(root.transform, false);
@@ -203,17 +206,27 @@ namespace ObjectsPreview.Integrations
             {
                 GameObject session = _temporaryAreaOverlaySession;
                 _temporaryAreaOverlaySession = null;
+                session.SetActive(false);
                 UnityEngine.Object.Destroy(session);
             }
         }
 
         private static void RemoveTemporaryAreaOverlayRoot()
         {
+            StopFocusGlow();
             if (_temporaryAreaOverlay != null)
             {
                 UnityEngine.Object.Destroy(_temporaryAreaOverlay);
             }
             _temporaryAreaOverlay = null;
+        }
+
+        private static void SetCycleLabel(DefaultUIButton button)
+        {
+            if (button == null) return;
+            button.SetRawText(_activeAreaOverlaySession.IsArtillery ? UiText.NextShelling : UiText.NextArea,
+                button.HeaderSize > 0 ? button.HeaderSize : 24);
+            button.SetTooltips(UiText.CycleHint, string.Empty);
         }
 
         private static void EnsureAreaCycleButton()
@@ -226,9 +239,8 @@ namespace ObjectsPreview.Integrations
             }
 
             InventoryScreen screen = FindActiveInventoryScreen();
-            DefaultUIButton source = _returnButtonObject != null
-                ? _returnButtonObject.GetComponent<DefaultUIButton>()
-                : screen != null ? screen._backButton : null;
+            // Never clone an injected lifetime component with its managed state.
+            DefaultUIButton source = screen != null ? screen._backButton : null;
             if (source == null || source.transform.parent == null)
             {
                 ObjectsPreviewPlugin.LogWarning(
@@ -243,12 +255,6 @@ namespace ObjectsPreview.Integrations
                     source.transform.parent,
                     false);
                 clone.name = "ObjectsPreview.NextArtilleryMap";
-                MapReturnButtonLifetime inheritedLifetime =
-                    clone.GetComponent<MapReturnButtonLifetime>();
-                if (inheritedLifetime != null)
-                {
-                    UnityEngine.Object.Destroy(inheritedLifetime);
-                }
                 DefaultUIButton button = clone.GetComponent<DefaultUIButton>();
                 if (button == null)
                 {
@@ -257,14 +263,12 @@ namespace ObjectsPreview.Integrations
                 }
 
                 button.OnClick.RemoveAllListeners();
-                button.SetRawText(
-                    _activeAreaOverlaySession.IsArtillery ? "下一炮击地图" : "下一区域地图",
-                    source.HeaderSize > 0 ? source.HeaderSize : 24);
-                button.SetTooltips("依次查看全部目标地图与范围", string.Empty);
+                SetCycleLabel(button);
                 button.OnClick.AddListener(CycleAreaMap);
 
-                RectTransform sourceRect = source.transform as RectTransform;
-                RectTransform cycleRect = clone.transform as RectTransform;
+                RectTransform sourceRect = (_returnButtonObject != null ? _returnButtonObject : source.gameObject)
+                    .GetComponent<RectTransform>();
+                RectTransform cycleRect = clone.GetComponent<RectTransform>();
                 if (sourceRect != null && cycleRect != null)
                 {
                     float offset = Mathf.Max(180f, sourceRect.rect.width + 24f);
@@ -304,12 +308,16 @@ namespace ObjectsPreview.Integrations
             UnityEngine.Object.Destroy(oldButton);
         }
 
-        private sealed class AreaCycleButtonLifetime : MonoBehaviour
+        private sealed class AreaCycleButtonLifetime : MonoBehaviour, IRuntimeComponentTick
         {
 #if IL2CPP
             public AreaCycleButtonLifetime(System.IntPtr pointer) : base(pointer) { }
 #endif
-            private void Update()
+            private void OnEnable() => RuntimeComponentScheduler.Register(this);
+
+            private void OnDisable() => RuntimeComponentScheduler.Unregister(this);
+
+            public void TickRuntimeComponent()
             {
                 if (!ReferenceEquals(_areaCycleButtonObject, gameObject) ||
                     _activeAreaOverlaySession == null)
@@ -327,7 +335,7 @@ namespace ObjectsPreview.Integrations
             }
         }
 
-        private sealed class DynamicMapAreaOverlaySession : MonoBehaviour
+        private sealed class DynamicMapAreaOverlaySession : MonoBehaviour, IRuntimeComponentTick
         {
 #if IL2CPP
             public DynamicMapAreaOverlaySession(System.IntPtr pointer) : base(pointer) { }
@@ -409,10 +417,16 @@ namespace ObjectsPreview.Integrations
                 return true;
             }
 
-            private void Update()
+            private void OnEnable() => RuntimeComponentScheduler.Register(this);
+
+            private void OnDisable() => RuntimeComponentScheduler.Unregister(this);
+
+            public void TickRuntimeComponent()
             {
+                if (_activeAreaOverlaySession != this) return;
                 object mapScreen = GetMapScreen();
-                if (_mapView == null || mapScreen == null || !IsMapScreenShowing(mapScreen))
+                if (_mapView == null || (_mapView is UnityEngine.Object obj && obj == null) ||
+                    mapScreen == null || !IsMapScreenShowing(mapScreen))
                 {
                     TryRemoveTemporaryAreaOverlay();
                     return;
@@ -436,12 +450,13 @@ namespace ObjectsPreview.Integrations
                     : _temporaryAreaOverlay != null;
                 if (!_firstRefresh && cachedRootValid &&
                     ReferenceEquals(currentMap, _lastMapDefinition) &&
-                    ReferenceEquals(markerContainer, _lastMarkerContainer))
+                    markerContainer == _lastMarkerContainer)
                 {
                     return;
                 }
 
-                bool shouldCenter = _firstRefresh ||
+                bool initial = _firstRefresh;
+                bool shouldCenter = initial ||
                     !ReferenceEquals(currentMap, _lastMapDefinition);
 
                 ObjectiveAreaPreview area = FindArea(currentMap);
@@ -462,7 +477,7 @@ namespace ObjectsPreview.Integrations
 
                 try
                 {
-                    DynamicMapsApi.Method(_mapView.GetType(), "SelectLevelByCoords")?.Invoke(
+                    DynamicMapsApi.Method(_mapView.GetType(), "SelectLevelByCoords", new[] { typeof(Vector3) })?.Invoke(
                         _mapView,
                         new object[] { area.MapCenter });
                 }
@@ -475,6 +490,7 @@ namespace ObjectsPreview.Integrations
                 if (shouldCenter)
                 {
                     CenterArea(area);
+                    if (!initial) StartFocusGlow(_mapView, area.MapCenter, area);
                 }
                 ObjectsPreviewPlugin.LogDebug(
                     "Refreshed area overlay for map " + area.MapInternalName + ".");

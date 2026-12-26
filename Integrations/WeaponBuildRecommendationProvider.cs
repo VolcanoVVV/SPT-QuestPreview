@@ -41,7 +41,7 @@ namespace ObjectsPreview.Integrations
                 if (!string.IsNullOrEmpty(entry.ConditionId) &&
                     string.Equals(entry.ConditionId, conditionId, StringComparison.OrdinalIgnoreCase))
                 {
-                    recommendation = CloneForTarget(entry, targetWeaponIds);
+                    recommendation = CloneForTarget(entry, targetWeaponIds, conditionRequiredParts);
                     return true;
                 }
                 if (string.IsNullOrEmpty(entry.ConditionId) && fallback == null)
@@ -59,7 +59,7 @@ namespace ObjectsPreview.Integrations
                     conditionRequiredParts,
                     out recommendation);
             }
-            recommendation = CloneForTarget(fallback, targetWeaponIds);
+            recommendation = CloneForTarget(fallback, targetWeaponIds, conditionRequiredParts);
             return true;
         }
 
@@ -80,7 +80,7 @@ namespace ObjectsPreview.Integrations
             {
                 QuestId = questId ?? string.Empty,
                 ConditionId = conditionId ?? string.Empty,
-                Name = "根据任务条件生成的推荐配装",
+                Name = UiText.GeneratedBuild,
                 WeaponTemplateId = targetWeaponIds[0]
             };
             for (int i = 0; i < requiredParts.Count; i++)
@@ -97,17 +97,25 @@ namespace ObjectsPreview.Integrations
 
         private static WeaponBuildRecommendation CloneForTarget(
             WeaponBuildRecommendation source,
-            IList<string> targetWeaponIds)
+            IList<string> targetWeaponIds, IList<string> conditionRequiredParts)
         {
             var clone = new WeaponBuildRecommendation
             {
                 QuestId = source.QuestId,
                 ConditionId = source.ConditionId,
                 Name = source.Name,
+                QuestNameFallback = source.QuestNameFallback,
                 WeaponTemplateId = source.WeaponTemplateId
             };
-            clone.RequiredParts.AddRange(source.RequiredParts);
-            if (string.IsNullOrEmpty(clone.WeaponTemplateId) && targetWeaponIds != null && targetWeaponIds.Count > 0)
+            // Give current quest requirements priority over older preset suggestions.
+            if (conditionRequiredParts != null)
+                foreach (string part in conditionRequiredParts)
+                    if (!string.IsNullOrWhiteSpace(part) && !clone.RequiredParts.Contains(part))
+                        clone.RequiredParts.Add(part);
+            foreach (string part in source.RequiredParts)
+                if (!clone.RequiredParts.Contains(part)) clone.RequiredParts.Add(part);
+            if (targetWeaponIds != null && targetWeaponIds.Count > 0 &&
+                (string.IsNullOrEmpty(clone.WeaponTemplateId) || !targetWeaponIds.Contains(clone.WeaponTemplateId)))
             {
                 clone.WeaponTemplateId = targetWeaponIds[0];
             }
@@ -177,7 +185,8 @@ namespace ObjectsPreview.Integrations
             {
                 QuestId = questId,
                 ConditionId = PreviewJson.Value(source, "conditionId", "ConditionId") ?? string.Empty,
-                Name = PreviewJson.Value(source, "name", "Name", "QuestName") ?? string.Empty,
+                Name = PreviewJson.Value(source, "name", "Name"),
+                QuestNameFallback = PreviewJson.Value(source, "QuestName"),
                 WeaponTemplateId = PreviewJson.Value(source, "weaponTemplateId", "WeaponTemplateId") ?? string.Empty
             };
             for (int i = 0; i < parts.Count; i++)

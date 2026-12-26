@@ -20,9 +20,14 @@ namespace ObjectsPreview.UI
             }
 
             var lines = new List<string>();
-            if (Settings.TooltipCombinationVisible)
+            if (Settings.TooltipCombinationVisible || ObjectiveCellInput.Expanded)
                 AddCombinationSummary(model.Composition, lines);
             AddUnhandledFailureSummary(model.Composition, lines);
+            if (ObjectiveCellInput.Expanded && Settings.ExtraConditions)
+            {
+                AddConditionDetails(model.Composition.CompletionNodes, model.Description, lines, false);
+                AddConditionDetails(model.Composition.FailureNodes, model.Description, lines, true);
+            }
 
             if (model.Kind == ObjectivePreviewKind.Info &&
                 model.Composition.Root != null &&
@@ -30,7 +35,7 @@ namespace ObjectsPreview.UI
                 !model.Composition.Root.IsStructural)
             {
                 lines.Add(
-                    "<color=#9F9278>判定类型：</color>" +
+                    UiText.ConditionType +
                     model.Composition.Root.DisplayName);
             }
 
@@ -38,7 +43,7 @@ namespace ObjectsPreview.UI
             {
                 int dependencies = CountMeaningful(model.Composition.VisibilityNodes);
                 lines.Add(string.Format(
-                    "<color=#D6B15A>解锁条件：</color>需先满足 {0} 项前置目标",
+                    UiText.PrerequisiteCount,
                     Math.Max(1, dependencies)));
             }
 
@@ -46,23 +51,46 @@ namespace ObjectsPreview.UI
                 model.Composition.Root.Condition != null &&
                 RuntimeApi.Resets(model.Composition.Root.Condition))
             {
-                lines.Add("<color=#E7A34A>单局限制：</color>本目标必须在同一局内完成");
+                lines.Add(UiText.OneRaidTag);
             }
             else if (model.Composition.CompletionNodes.Exists(node =>
                 node != null && node.Condition != null && RuntimeApi.Resets(node.Condition)))
             {
-                lines.Add("<color=#E7A34A>单局限制：</color>部分子目标进度会在战局结束时重置");
+                lines.Add(UiText.ResetTag);
             }
 
             if (model.Composition.HasUnknownConditions)
             {
                 lines.Add(
-                    "<color=#E7A34A>扩展条件：</color>" +
-                    string.Join("、", model.Composition.UnknownConditionTypes.ToArray()) +
-                    "（保留任务原文，请核对具体要求）");
+                    UiText.ExtraTag + string.Join(UiText.ListSeparator, model.Composition.UnknownConditionTypes));
             }
 
             return string.Join("\n", lines.ToArray());
+        }
+
+        private static void AddConditionDetails(List<ObjectiveConditionNode> nodes, string original,
+            List<string> lines, bool failure)
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var node in nodes)
+                if (node != null && !node.IsStructural)
+                    counts[node.TypeName] = counts.TryGetValue(node.TypeName, out int n) ? n + 1 : 1;
+            var indexes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var node in nodes)
+            {
+                if (node == null || node.IsStructural || node.Condition == null) continue;
+                int total = counts[node.TypeName];
+                if (total == 1 && node.IsKnown && (!failure || IsDetailedFailureType(node.TypeName))) continue;
+                string description;
+                try { description = node.Condition.FormattedDescription?.Trim(); }
+                catch (Exception) { continue; }
+                if (string.IsNullOrEmpty(description) || description == original || description == node.TypeName) continue;
+                int index = indexes.TryGetValue(node.TypeName, out int i) ? i + 1 : 1;
+                indexes[node.TypeName] = index;
+                string label = (failure ? UiText.FailPrefix : "") + node.DisplayName +
+                    (total > 1 ? " " + index + "/" + total : "");
+                lines.Add("<color=" + (failure ? "#E06A52" : "#C9BE98") + ">" + label + "</color>  " + description);
+            }
         }
 
         private static void AddCombinationSummary(
@@ -74,43 +102,28 @@ namespace ObjectsPreview.UI
                 return;
             }
 
-            var components = new List<ObjectiveConditionNode>();
-            for (int i = 0; i < composition.CompletionNodes.Count; i++)
-            {
-                ObjectiveConditionNode node = composition.CompletionNodes[i];
-                if (node == null || node.IsStructural || node.Role == ObjectiveConditionRole.Unknown)
-                {
-                    continue;
-                }
-                if (!components.Exists(existing => string.Equals(
-                    existing.DisplayName,
-                    node.DisplayName,
-                    StringComparison.OrdinalIgnoreCase)))
-                {
-                    components.Add(node);
-                }
-            }
+            var types = new List<string>();
+            foreach (var node in composition.CompletionNodes)
+                if (node != null && !node.IsStructural) types.Add(node.TypeName);
+            if (types.Count < 2) return;
+            lines.Add(UiText.Combination + DescribeTypes(types.ToArray()));
+        }
 
-            components.Sort((left, right) => left.Priority.CompareTo(right.Priority));
-            if (components.Count < 2)
+        internal static string DescribeTypes(string[] types)
+        {
+            // Stable ordering and multiplicity are both significant. Keep unknown
+            // elements in the same flow, including extra nodes from quest mods.
+            var labels = new List<string>();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (string type in types)
             {
-                return;
+                if (string.IsNullOrWhiteSpace(type)) continue;
+                string label = Conditions.ConditionTemplateRegistry.Label(type);
+                if (!counts.TryGetValue(label, out int value)) labels.Add(label);
+                counts[label] = value + 1;
             }
-
-            const int visibleLimit = 7;
-            var names = new List<string>();
-            int visible = Math.Min(visibleLimit, components.Count);
-            for (int i = 0; i < visible; i++)
-            {
-                names.Add(components[i].DisplayName);
-            }
-            string overflow = components.Count > visibleLimit
-                ? " + 其他 " + (components.Count - visibleLimit) + " 项"
-                : string.Empty;
-            lines.Add(
-                "<color=#9F9278>条件组合：</color>" +
-                string.Join(" + ", names.ToArray()) +
-                overflow);
+            return string.Join(" + ", labels.ConvertAll(label => counts[label] == 1 ?
+                label : label + " ×" + counts[label]));
         }
 
         private static int CountMeaningful(List<ObjectiveConditionNode> nodes)
@@ -159,9 +172,9 @@ namespace ObjectsPreview.UI
             if (names.Count > 0)
             {
                 lines.Add(
-                    "<color=#E06A52>其他失败判定：</color>" +
+                    UiText.OtherFailures +
                     string.Join(" + ", names.ToArray()) +
-                    "（请核对任务原文）");
+                    UiText.CheckOriginal);
             }
         }
 

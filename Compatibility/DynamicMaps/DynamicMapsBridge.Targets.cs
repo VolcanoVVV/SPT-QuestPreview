@@ -63,6 +63,9 @@ namespace ObjectsPreview.Integrations
                 }
             }
 
+            if (positions.Count == 0 && IsInRaid && IsPickup(condition))
+                AddLivePickupPositions(condition, positions);
+
             if (positions.Count > 0)
             {
                 ObjectsPreviewPlugin.LogDebug(string.Format(
@@ -115,12 +118,12 @@ namespace ObjectsPreview.Integrations
                 for (int i = 0; i < staticLocations.Count; i++)
                 {
                     StaticObjectiveLocation location = staticLocations[i];
-                    if (!ContainsPosition(positions, location.MapPosition, location.MapInternalName))
+                    if (location.Pickup || !ContainsPosition(positions, location.MapPosition, location.MapInternalName))
                     {
                         positions.Add(new ResolvedPosition(
                             location.MapPosition,
                             location.MapInternalName,
-                            true));
+                            true, location.Pickup));
                     }
                 }
 
@@ -149,8 +152,48 @@ namespace ObjectsPreview.Integrations
                 condition != null ? condition.GetType().Name : "null",
                 getPositions != null ? "available but returned nothing" : "unavailable"));
 
-            message = "暂无坐标收录，请在战局中查看";
+            message = UiText.CheckInRaid;
             return false;
+        }
+
+        private static bool IsPickup(Condition condition)
+        {
+#if IL2CPP
+            if (condition is ConditionCompletableItem) return true;
+#endif
+            return condition is ConditionFindItem || condition is ConditionHandoverItem;
+        }
+
+        private static void AddLivePickupPositions(Condition condition, List<ResolvedPosition> positions)
+        {
+            // Dynamic Maps may only handle FindItem in its normal resolver.
+            // Use its optional item index for matching acquisition steps, never for placement.
+            try
+            {
+                var ids = new List<string>();
+                if (condition is ConditionMultipleTargets multiple && multiple.target != null)
+                {
+                    foreach (string id in multiple.target)
+                        if (!string.IsNullOrEmpty(id)) ids.Add(id);
+                }
+#if IL2CPP
+                else if (condition is ConditionCompletableItem note && !string.IsNullOrEmpty(note.target))
+                    ids.Add(note.target);
+#endif
+                if (ids.Count == 0) return;
+                string map = GetCurrentRaidMapInternalName();
+                if (string.IsNullOrEmpty(map)) return;
+                MethodInfo lookup = DynamicMapsApi.Method(DynamicMapsApi.QuestUtils,
+                    "GetPositionsForQuestItems", new[] { typeof(IEnumerable<string>) });
+                if (lookup?.Invoke(null, new object[] { ids }) is IEnumerable values)
+                    foreach (object value in values)
+                        if (value is Vector3 point && !ContainsPosition(positions, point, map))
+                            positions.Add(new ResolvedPosition(point, map, false, true));
+            }
+            catch (Exception ex)
+            {
+                ObjectsPreviewPlugin.LogDebug("Live pickup index unavailable: " + ex.Message);
+            }
         }
 
         internal static List<ObjectiveMapPreviewPoint> GetObjectivePreviewPoints(
@@ -168,7 +211,8 @@ namespace ObjectsPreview.Integrations
                 {
                     MapInternalName = position.MapInternalName,
                     MapPosition = position.MapPosition,
-                    Name = positions.Count > 1 ? "任务位置 " + (i + 1) + "/" + positions.Count : "任务位置"
+                    Name = (position.Pickup && position.IsStatic ? UiText.PickupCandidate : UiText.ObjectivePoint) +
+                        (positions.Count > 1 ? " " + (i + 1) + "/" + positions.Count : string.Empty)
                 });
             }
             return points;
@@ -239,7 +283,7 @@ namespace ObjectsPreview.Integrations
                     points.Add(new ObjectiveMapPreviewPoint
                     {
                         MapInternalName = transit.MapInternalName,
-                        Name = "任务转移点",
+                        Name = UiText.TransitPoint,
                         MapPosition = transit.MapPosition
                     });
                 }
@@ -713,11 +757,12 @@ namespace ObjectsPreview.Integrations
 
         private sealed class ResolvedPosition
         {
-            internal ResolvedPosition(Vector3 mapPosition, string mapInternalName, bool isStatic)
+            internal ResolvedPosition(Vector3 mapPosition, string mapInternalName, bool isStatic, bool pickup = false)
             {
                 MapPosition = mapPosition;
                 MapInternalName = mapInternalName;
                 IsStatic = isStatic;
+                Pickup = pickup;
             }
 
             internal Vector3 MapPosition { get; }
@@ -725,6 +770,7 @@ namespace ObjectsPreview.Integrations
             internal string MapInternalName { get; }
 
             internal bool IsStatic { get; }
+            internal bool Pickup { get; }
         }
     }
 }

@@ -69,11 +69,49 @@ try {
         Check (Call 'Conditions.ConditionTemplateRegistry' 'IsKnownType' @($typeName)) "condition template registered: $typeName"
     }
     $classifierSource = Get-Content -Raw (Join-Path $project 'Conditions/ObjectiveClassifier.cs')
-    $dynamicMapSource = (Get-Content -Raw (Join-Path $project 'Integrations/DynamicMapsBridge*.cs')) -join [Environment]::NewLine
+    $dynamicMapSource = (Get-Content -Raw (Join-Path $project 'Compatibility/DynamicMaps/DynamicMapsBridge*.cs')) -join [Environment]::NewLine
     $staticLocationSource = Get-Content -Raw (Join-Path $project 'Integrations/StaticObjectiveLocationProvider.cs')
     Check (-not ($classifierSource + $dynamicMapSource + $staticLocationSource).Contains('.ChildConditions')) 'quest traversal avoids broken SPT ChildConditions reflection property'
+    Check ($classifierSource.Contains('ConditionGraphSnapshot.Build') -and
+        (Get-Content -Raw (Join-Path $project 'Conditions/ConditionGraphSnapshot.cs')).Contains('internal T First<T>()')) 'condition graph builds one shared snapshot per classification'
     $controllerSource = (Get-Content -Raw (Join-Path $project 'UI/ObjectivePreviewController*.cs')) -join [Environment]::NewLine
     Check ($controllerSource.Contains('BuildComposedTooltip')) 'non-combat tooltip presentation passes through composition layer'
+    Check (-not $controllerSource.Contains('private void Update()') -and
+        $controllerSource.Contains('ObjectiveRuntimeScheduler.Register')) 'objective rows use the central runtime scheduler'
+    $iconCacheSource = Get-Content -Raw (Join-Path $project 'UI/ItemIconCache.cs')
+    Check (-not $iconCacheSource.Contains('async void') -and
+        $iconCacheSource.Contains('internal static void Tick()') -and
+        $iconCacheSource.Contains('IconRequestHandle')) 'item icons use cancellable main-thread state machine'
+    $taskPumpSource = Get-Content -Raw (Join-Path $project 'UI/RuntimeTaskPump.cs')
+    $metadataSource = Get-Content -Raw (Join-Path $project 'Integrations/ServerMetadataProvider.cs')
+    $progressSource = Get-Content -Raw (Join-Path $project 'UI/ProgressObjectiveResolver.cs')
+    Check ($taskPumpSource.Contains('internal static void Tick()') -and
+        $taskPumpSource.Contains('GetAwaiter().GetResult()') -and
+        -not $metadataSource.Contains('async void') -and
+        -not $progressSource.Contains('async void') -and
+        $metadataSource.Contains('RuntimeTaskPump.Start') -and
+        $progressSource.Contains('RuntimeTaskPump.Start')) 'async UI and metadata work returns through the main-thread task pump'
+    $tooltipPoolSource = Get-Content -Raw (Join-Path $project 'UI/TooltipPool.cs')
+    $tooltipLayoutSource = Get-Content -Raw (Join-Path $project 'UI/TooltipLayout.cs')
+    $tooltipViewsSource = (Get-Content -Raw (Join-Path $project 'UI/AreaObjectiveTooltip.cs')) +
+        (Get-Content -Raw (Join-Path $project 'UI/CombatObjectiveTooltip.cs')) +
+        (Get-Content -Raw (Join-Path $project 'UI/ItemTooltipCarousel.cs'))
+    Check ($tooltipPoolSource.Contains('ITooltipPooledView') -and
+        $tooltipPoolSource.Contains('internal static void Return') -and
+        $tooltipLayoutSource.Contains('TooltipPool.Rent') -and
+        $tooltipLayoutSource.Contains('TooltipPool.Return') -and
+        $tooltipViewsSource.Contains('ITooltipPooledView')) 'tooltip roots and views use the shared pool'
+    $tooltipSchedulerSource = Get-Content -Raw (Join-Path $project 'UI/TooltipRuntimeScheduler.cs')
+    Check ($tooltipSchedulerSource.Contains('internal static void Tick()') -and
+        $tooltipViewsSource.Contains('ITooltipRuntimeTick') -and
+        -not $tooltipViewsSource.Contains('private void Update()') -and
+        $tooltipViewsSource.Contains('TooltipRuntimeScheduler.Register')) 'tooltip rotation uses the central runtime scheduler'
+    $dynamicLifetimeSource = (Get-Content -Raw (Join-Path $project 'Compatibility/DynamicMaps/DynamicMapsBridge*.cs')) -join [Environment]::NewLine
+    $componentSchedulerSource = Get-Content -Raw (Join-Path $project 'UI/RuntimeComponentScheduler.cs')
+    Check ($componentSchedulerSource.Contains('internal static void Tick()') -and
+        $dynamicLifetimeSource.Contains('IRuntimeComponentTick') -and
+        $dynamicLifetimeSource.Contains('RuntimeComponentScheduler.Register') -and
+        -not $dynamicLifetimeSource.Contains('private void Update()')) 'transient Dynamic Maps components use the central runtime scheduler'
 
     $compositionModel = NewInternal 'Models.ObjectivePreviewModel'
     $composition = NewInternal 'Models.ObjectiveConditionComposition'
@@ -267,6 +305,14 @@ try {
     Check ((Call 'Conditions.ObjectiveClassifier' 'MapInternalNameFromQuestLocation' @('59fc81d786f774390775787e')) -eq 'factory4_night') 'night Factory location GUID remains night'
     Check ((Call 'Integrations.DynamicMapsBridge' 'ResolveMapDisplayName' @('factory4_day')).Contains('白天')) 'day Factory display is qualified'
     Check ((Call 'Integrations.DynamicMapsBridge' 'ResolveMapDisplayName' @('factory4_night')).Contains('夜间')) 'night Factory display is qualified'
+    Check (Call 'Integrations.MapNameCatalog' 'Equivalent' @('Sandbox_start', 'Ground Zero (TarkovDev)')) 'center-area aliases share one canonical map family'
+    Check ((Call 'Integrations.DynamicMapsBridge' 'BuildMapDisplayNames' (,(Strings @('Sandbox_start', 'Ground Zero (TarkovDev)')))) -eq '中心区') 'center-area map variants display as one center-area requirement'
+
+    $combatTooltipSource = Get-Content -Raw (Join-Path $project 'UI/CombatObjectiveTooltip.cs')
+    $portraitSource = Get-Content -Raw (Join-Path $project 'Integrations/CombatPortraitProvider.cs')
+    Check ($portraitSource.Contains('internal static bool TryGetPortraits') -and
+        $combatTooltipSource.Contains('TryGetPortraits') -and
+        $combatTooltipSource.Contains('_portraitCarousel')) 'multiple boss roles produce a portrait carousel'
 
     # Localized prose is only a fallback/augmentation for structured map data.
     # Building names and exclusions must not become positive map requirements.
@@ -686,6 +732,9 @@ public class ExtractionMarkerFixture {
     Check ((Field $locationArea 'Kind').ToString() -eq 'LocationPoint') 'general location marker is distinct from extract and collider'
     Check ((Field $locationArea 'MapCenter').Equals((Field $specified[0] 'MapPosition')) -and
         (Field $locationArea 'MapInternalName') -eq 'bigmap') 'general map preview preserves coordinates, floor and map'
+    $overviewArea = Call 'UI.AreaMapPreviewFactory' 'CreateMapOverview' @('Sandbox_start')
+    Check ((Field $overviewArea 'MapInternalName') -eq 'Sandbox_start' -and
+        (Field $overviewArea 'Shapes').Count -eq 0) 'map-only objectives can create a dynamic map overview page'
 
     # Exercise the supported cell sizes, both extreme pivots, and two independent buttons.
     foreach ($cellSize in @(30,32,46,72)) {

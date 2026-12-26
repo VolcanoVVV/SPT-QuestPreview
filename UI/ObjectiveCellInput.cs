@@ -16,15 +16,93 @@ namespace ObjectsPreview.UI
         private Action _doubleClick;
         private Action _pointerEnter;
         private Action _pointerExit;
-        private Func<string> _tooltipText;
+        private Func<TooltipContent> _tooltipText;
         private Func<IList<ObjectiveTooltipVisualPage>> _tooltipVisualPages;
         private float _lastClickTime = -10f;
         private static ObjectiveCellInput _tooltipOwner;
+        private static readonly HoverState Hover = new HoverState();
+        private static bool _presenting;
+        internal static bool Pinned => Hover.Pinned;
+        internal static bool Expanded => Hover.Expanded;
+        private static bool _overPanel;
+        private static float _leaveAt;
+        private static int _mediaStep;
+        internal static bool AutoRotate => Settings.Rotate && !Pinned && !_overPanel;
+        internal static void QueueMediaStep(int step) => _mediaStep = step;
+
+        internal static void PanelHover(bool inside)
+        {
+            if (!Hover.Visible) return;
+            _overPanel = inside;
+            _leaveAt = inside || Pinned ? 0 : Time.unscaledTime + .25f;
+        }
+        internal static int PageStep { get; private set; }
+
+        internal static void CloseActive()
+        {
+            ObjectiveCellInput current = _tooltipOwner;
+            _tooltipOwner = null;
+            bool displayed = Hover.Visible;
+            Hover.Reset();
+            _overPanel = false;
+            _leaveAt = 0;
+            _mediaStep = 0;
+            PageStep = 0;
+            if (!displayed) return;
+            try { if (current != null) current._pointerExit?.Invoke(); }
+            finally { CloseTooltips(); }
+        }
+
+        internal static void TickHover()
+        {
+            PageStep = _mediaStep;
+            _mediaStep = 0;
+            var current = _tooltipOwner;
+            if (ReferenceEquals(current, null)) return;
+            try
+            {
+                if (Input.GetMouseButtonDown(2)) _suppressPin = Pinned;
+                if (!Pinned && _leaveAt > 0 && Time.unscaledTime >= _leaveAt)
+                {
+                    CloseActive();
+                    return;
+                }
+                if (current == null || !current.isActiveAndEnabled || !Application.isFocused ||
+                    Input.GetKeyDown(KeyCode.Escape) || (Pinned && Input.GetMouseButtonDown(2)))
+                {
+                    CloseActive();
+                    return;
+                }
+                bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if (Hover.Advance(Time.unscaledTime, Settings.Delay, Settings.Hold, Settings.ExpandEnabled, shift))
+                    current.Present();
+                if (!Hover.Visible) return;
+                if (Input.GetKeyDown(KeyCode.LeftArrow)) PageStep = -1;
+                if (Input.GetKeyDown(KeyCode.RightArrow)) PageStep = 1;
+            }
+            catch (Exception ex)
+            {
+                ObjectsPreviewPlugin.LogWarning("Tooltip interaction failed: " + ex.Message);
+                CloseActive();
+            }
+        }
+
+        private void Present()
+        {
+            if (_presenting) return;
+            _presenting = true;
+            try
+            {
+                if (_pointerEnter != null) _pointerEnter();
+                else ShowTooltip();
+            }
+            finally { _presenting = false; }
+        }
 
         internal void Configure(
             Action singleClick,
             Action doubleClick,
-            Func<string> tooltipText,
+            Func<TooltipContent> tooltipText,
             Action pointerEnter = null,
             Action pointerExit = null,
             Func<IList<ObjectiveTooltipVisualPage>> tooltipVisualPages = null)
@@ -41,11 +119,23 @@ namespace ObjectsPreview.UI
 
         public void OnPointerClick(PointerEventData eventData)
         {
+            if (eventData != null && eventData.button == PointerEventData.InputButton.Middle && Settings.PinEnabled)
+            {
+                if (_suppressPin || Pinned) return;
+                ClaimTooltip();
+                if (Hover.Pin()) Present();
+                return;
+            }
             if (eventData == null || eventData.button != PointerEventData.InputButton.Left)
             {
                 return;
             }
 
+            if (Pinned) CloseActive();
+            // A click can arrive before the dwell timer. Specialist renderers may
+            // open directly without calling ShowTooltip; retain ownership for exit.
+            ClaimTooltip();
+            Hover.MarkVisible();
             float now = Time.unscaledTime;
             bool doubleClick = eventData.clickCount >= 2 || now - _lastClickTime <= Settings.DoubleClickWindow;
             _lastClickTime = now;
@@ -62,30 +152,29 @@ namespace ObjectsPreview.UI
 
         public void OnPointerEnter(PointerEventData eventData)
         {
+            if (Pinned) return;
             // Ignore an ancestor handler when the actual hit is a nested control.
             GameObject hit = eventData != null ? eventData.pointerCurrentRaycast.gameObject : null;
             if (hit != null && hit.GetComponentInParent<ObjectiveCellInput>() != this) return;
             ClaimTooltip();
-            if (_pointerEnter != null)
-            {
-                _pointerEnter();
-            }
-            else
-            {
-                ShowTooltip();
-            }
+            if (Hover.Advance(Time.unscaledTime, Settings.Delay, Settings.Hold, Settings.ExpandEnabled, false))
+                Present();
         }
 
         public void OnPointerExit(PointerEventData eventData)
         {
-            HideTooltip();
+            if (Pinned || !ReferenceEquals(_tooltipOwner, this)) return;
+            // Allow crossing the small gap from the objective to its expanded panel.
+            if (Expanded) _leaveAt = Time.unscaledTime + .25f;
+            else HideTooltip();
         }
 
         internal void ShowTooltip()
         {
             ClaimTooltip();
-            string text = _tooltipText != null ? _tooltipText() : string.Empty;
-            if (string.IsNullOrEmpty(text))
+            Hover.MarkVisible();
+            var text = _tooltipText?.Invoke();
+            if (text == null)
             {
                 return;
             }
@@ -95,38 +184,38 @@ namespace ObjectsPreview.UI
                 ItemUiContext.Instance.Tooltip.Close();
             }
             QuestObjectiveView view = GetComponentInParent<QuestObjectiveView>();
-            TMP_Text styleSource = view != null ? view._description : null;
-            UnifiedObjectiveTooltip.Show(text, transform as RectTransform, styleSource,
+            TMP_Text styleSource = view != null ? view._description : GetComponentInParent<TMP_Text>();
+            UnifiedObjectiveTooltip.Show(text, GetComponent<RectTransform>(), styleSource,
                 _tooltipVisualPages != null ? _tooltipVisualPages() : null);
         }
 
         internal void HideTooltip()
         {
-            if (!ReleaseTooltipOwner(this)) return;
-            _pointerExit?.Invoke();
-            CloseTooltips();
+            if (ReferenceEquals(_tooltipOwner, this)) CloseActive();
         }
 
         private void ClaimTooltip()
         {
+            _leaveAt = 0;
             if (ReferenceEquals(_tooltipOwner, this)) return;
-            ObjectiveCellInput previous = _tooltipOwner;
-            _tooltipOwner = null;
-            if (previous != null) previous._pointerExit?.Invoke();
-            CloseTooltips();
+            CloseActive();
             _tooltipOwner = this;
+            Hover.Begin(Time.unscaledTime);
         }
 
-        private static bool ReleaseTooltipOwner(ObjectiveCellInput owner)
+        internal static void PinOpenPanel()
         {
-            if (ReferenceEquals(owner, null) || !ReferenceEquals(_tooltipOwner, owner)) return false;
-            _tooltipOwner = null;
-            return true;
+            if (_suppressPin || Pinned || !Expanded || !Settings.PinEnabled) return;
+            _leaveAt = 0;
+            Hover.Pin();
         }
+
+        private static bool _suppressPin;
 
         private static void CloseTooltips()
         {
             UnifiedObjectiveTooltip.Hide();
+            AreaObjectiveTooltip.Hide();
             CombatObjectiveTooltip.Hide();
             if (ItemUiContext.Instance != null && ItemUiContext.Instance.Tooltip != null)
             {

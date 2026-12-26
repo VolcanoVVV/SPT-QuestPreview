@@ -27,7 +27,7 @@ namespace ObjectsPreview.UI
             TMP_Text styleSource,
             RectTransform anchor,
             Inventory inventory,
-            Sprite conditionIcon)
+            Sprite conditionIcon, Func<int> revision, Func<double?> progress)
         {
             Hide();
             UnifiedObjectiveTooltip.Hide();
@@ -43,13 +43,15 @@ namespace ObjectsPreview.UI
             }
 
             _current = TooltipFrame.Create("ObjectsPreview.CombatTooltip", canvas);
-            _current.AddComponent<CombatTooltipView>().Initialize(
+            CombatTooltipView view = _current.GetComponent<CombatTooltipView>() ??
+                _current.AddComponent<CombatTooltipView>();
+            view.Initialize(
                 model,
                 styleSource,
                 anchor,
                 canvas,
                 inventory,
-                conditionIcon);
+                conditionIcon, revision, progress);
         }
 
         internal static void Hide()
@@ -59,7 +61,7 @@ namespace ObjectsPreview.UI
                 GameObject old = _current;
                 _current = null;
                 old.SetActive(false);
-                UnityEngine.Object.Destroy(old);
+                TooltipFrame.Release(old);
             }
         }
 
@@ -78,17 +80,16 @@ namespace ObjectsPreview.UI
             return pageReady ? now >= nextRotation : now >= loadDeadline;
         }
 
-        private sealed class CombatTooltipView : MonoBehaviour
+        private sealed class CombatTooltipView : MonoBehaviour, ITooltipPooledView, ITooltipRuntimeTick
         {
 #if IL2CPP
             public CombatTooltipView(System.IntPtr pointer) : base(pointer) { }
 #endif
-            private const float Height = 440f;
             private const float VisualWidth = 225f;
-            private const int WeaponSlotCount = 4;
+            private int WeaponSlotCount;
             private const float WeaponCellSize = 84f;
             private const float WeaponCellSpacing = 90f;
-            private const float RequirementRowHeight = 110f;
+            private const float RequirementRowHeight = 118f;
             private readonly TooltipPageLoadState _weaponLoad = new TooltipPageLoadState();
             private readonly TooltipPageLoadState _weaponModLoad = new TooltipPageLoadState();
             private readonly TooltipPageLoadState _equipmentLoad = new TooltipPageLoadState();
@@ -101,6 +102,11 @@ namespace ObjectsPreview.UI
             private Image _portraitImage;
             private TMP_Text _portraitFallback;
             private bool _rotateAnyPortrait;
+            private bool _rotatePortraits;
+            private readonly List<string> _portraitLabels = new();
+            private TMP_Text _portraitCaption;
+            private readonly List<Sprite> _portraitCarousel = new List<Sprite>();
+            private int _portraitIndex;
             private float _nextPortraitRotation;
             private GameObject _primaryVisual;
             private ObjectiveAreaPreview _areaPreview;
@@ -131,6 +137,56 @@ namespace ObjectsPreview.UI
             private TMP_Text _equipmentLabel;
             private TMP_Text _equipmentPageText;
             private int _equipmentPage;
+
+            public void ResetForReuse()
+            {
+                _version++;
+                _weaponLoad.Reset();
+                _weaponModLoad.Reset();
+                _equipmentLoad.Reset();
+                _model = null;
+                _inventory = null;
+                _font = null;
+                _portraitImage = null;
+                _portraitFallback = null;
+                _primaryVisual = null;
+                _areaPreview = null;
+                _visualPages.Clear();
+                _weaponCells.Clear();
+                _weaponIcons.Clear();
+                _weaponFallbacks.Clear();
+                _weaponModPages.Clear();
+                _weaponModCells.Clear();
+                _weaponModIcons.Clear();
+                _weaponModFallbacks.Clear();
+                _weaponModBanMarks.Clear();
+                _weaponModBorders.Clear();
+                _equipmentPages.Clear();
+                _equipmentCells.Clear();
+                _equipmentIcons.Clear();
+                _equipmentFallbacks.Clear();
+                _equipmentBanMarks.Clear();
+                _equipmentBorders.Clear();
+                _weaponPage = 0;
+                _weaponModPage = 0;
+                _equipmentPage = 0;
+                _weaponRenderVersion = 0;
+                _equipmentRenderVersion = 0;
+                _weaponModRenderVersion = 0;
+                _rotateAnyPortrait = false;
+                _rotatePortraits = false;
+                _portraitCarousel.Clear();
+                _portraitLabels.Clear();
+                _portraitCaption = null;
+                _portraitIndex = 0;
+                _nextPortraitRotation = 0f;
+                _visualPage = 0;
+                _nextVisualRotation = 0f;
+            }
+
+            private void OnEnable() => TooltipRuntimeScheduler.Register(this);
+
+            private void OnDisable() => TooltipRuntimeScheduler.Unregister(this);
 
             private sealed class EquipmentPage
             {
@@ -163,27 +219,30 @@ namespace ObjectsPreview.UI
                 RectTransform anchor,
                 Canvas canvas,
                 Inventory inventory,
-                Sprite conditionIcon)
+                Sprite conditionIcon, Func<int> revision, Func<double?> progress)
             {
                 _version++;
                 _model = model;
                 _inventory = inventory;
                 _font = styleSource != null ? styleSource.font : null;
 
+                Vector2 available = TooltipFrame.Available(canvas);
+                float width = TooltipLayout.Width(available.x, 560f);
+                float bodyWidth = width - VisualWidth - 42f;
+                WeaponSlotCount = Math.Clamp((int)((bodyWidth + 6f) / WeaponCellSpacing), 2, 4);
                 BuildEquipmentPages();
                 BuildWeaponModPages();
-                bool hasWeapons = model.Combat.WeaponTemplateIds.Count > 0;
-                bool hasWeaponMods = _weaponModPages.Count > 0;
-                bool hasEquipment = _equipmentPages.Count > 0;
-                int requirementRows = (hasWeapons ? 1 : 0) +
-                    (hasWeaponMods ? 1 : 0) +
-                    (hasEquipment ? 1 : 0);
-                float panelHeight = Height + Math.Max(0, requirementRows - 1) * RequirementRowHeight;
-                Vector2 available = TooltipFrame.Available(canvas);
-                float width = TooltipLayout.Width(available.x, 660f);
-                float minimum = 300f + Math.Max(0, requirementRows - 1) * RequirementRowHeight;
-                panelHeight = TooltipLayout.Height(panelHeight, available.y, minimum);
-                RectTransform panel = transform as RectTransform;
+                RectTransform panel = GetComponent<RectTransform>();
+                RectTransform detailsRoot = CreateRect("Details", panel);
+                var strips = new TooltipStrips();
+                strips.Register(model.Combat.WeaponTemplateIds.Count > 0, RequirementRowHeight,
+                    bottom => CreateWeaponRow(model, detailsRoot, bottom));
+                strips.Register(_weaponModPages.Count > 0, RequirementRowHeight,
+                    bottom => CreateWeaponModRow(detailsRoot, bottom));
+                strips.Register(_equipmentPages.Count > 0, RequirementRowHeight,
+                    bottom => CreateEquipmentRow(detailsRoot, bottom));
+
+                float panelHeight = TooltipLayout.Height(340f + strips.Height, available.y, 194f + strips.Height);
                 TooltipFrame.Size(panel, canvas, width, panelHeight);
 
                 bool isShot = model.Kind == ObjectivePreviewKind.Shot;
@@ -223,26 +282,46 @@ namespace ObjectsPreview.UI
                         34f,
                         new Color(0.78f, 0.78f, 0.72f));
                     Stretch(_portraitFallback.rectTransform, 0f);
-                    _portraitFallback.text = "KILL";
+                    _portraitFallback.text = UiText.Kill;
 
                     _rotateAnyPortrait = IsAnyTarget(model.Combat);
                     if (_rotateAnyPortrait)
                     {
-                        portraitName = "任意";
-                        RotateAnyPortrait();
+                        portraitName = UiText.Any;
+                        RotatePortrait();
                         _nextPortraitRotation = Time.unscaledTime + Settings.ItemRotationInterval;
                     }
                     else
                     {
                         string seed = model.ConditionId + "|" +
                             string.Join(",", model.Combat.WeaponTemplateIds.ToArray());
-                        if (CombatPortraitProvider.TryGetPortrait(
+                        if (CombatPortraitProvider.TryGetPortraits(
                             model.Combat,
                             seed,
-                            out Sprite portrait,
-                            out portraitName))
+                            out List<Sprite> portraits,
+                            out portraitName, _portraitLabels))
                         {
-                            ApplyPortrait(portrait);
+                            _portraitCarousel.AddRange(portraits);
+                            _rotatePortraits = _portraitCarousel.Count > 1;
+                            if (model.Combat.SavageRoles.Count > 1)
+                            {
+                                _portraitImage.rectTransform.offsetMin = new Vector2(0, 28);
+                                _portraitCaption = CreateText("Role", primaryVisual, TextAlignmentOptions.Center,
+                                    16, new Color(.86f,.82f,.67f));
+                                var caption = _portraitCaption.rectTransform;
+                                caption.anchorMin = Vector2.zero;
+                                caption.anchorMax = new Vector2(1,0);
+                                caption.pivot = new Vector2(.5f,0);
+                                caption.anchoredPosition = Vector2.zero;
+                                caption.sizeDelta = new Vector2(0,28);
+                                _portraitCaption.enableAutoSizing = true;
+                                _portraitCaption.fontSizeMin = 11;
+                                _portraitCaption.fontSizeMax = 16;
+                                _portraitCaption.enableWordWrapping = false;
+                                _portraitCaption.overflowMode = TextOverflowModes.Ellipsis;
+                            }
+                            ApplyPortrait(_portraitCarousel[0]);
+                            _nextPortraitRotation = Time.unscaledTime + Settings.ItemRotationInterval;
                         }
                     }
                 }
@@ -269,7 +348,7 @@ namespace ObjectsPreview.UI
                         caption.rectTransform.pivot = new Vector2(0.5f, 0f);
                         caption.rectTransform.anchoredPosition = new Vector2(0f, 4f);
                         caption.rectTransform.sizeDelta = new Vector2(0f, 22f);
-                        caption.text = "要求命中部位";
+                        caption.text = UiText.RequiredHitZones;
                         hitLocationVisual.gameObject.SetActive(false);
                         _visualPages.Add(hitLocationVisual.gameObject);
                     }
@@ -315,9 +394,9 @@ namespace ObjectsPreview.UI
                     _visualPages.Add(statusIconVisual.gameObject);
                 }
 
-                if (model.Combat.ZoneIds.Count > 0 &&
-                    AreaGeometryProvider.TryResolveAll(
-                        model.Combat.ZoneIds,
+                if (model.Combat.HasArea && DynamicMapsBridge.IsAvailable &&
+                    AreaGeometryProvider.TryResolveCombat(
+                        model.Combat,
                         model.MapInternalNames,
                         out List<ObjectiveAreaPreview> areas))
                 {
@@ -338,7 +417,7 @@ namespace ObjectsPreview.UI
                     _nextVisualRotation = Time.unscaledTime + Settings.ItemRotationInterval;
                 }
 
-                RectTransform detailsRoot = CreateRect("Details", panel);
+                detailsRoot.SetAsLastSibling();
                 detailsRoot.anchorMin = new Vector2(0f, 0f);
                 detailsRoot.anchorMax = new Vector2(1f, 1f);
                 detailsRoot.offsetMin = new Vector2(VisualWidth + 28f, 12f);
@@ -364,27 +443,14 @@ namespace ObjectsPreview.UI
                 title.rectTransform.sizeDelta = new Vector2(0f, 0f);
                 title.enableWordWrapping = false;
                 title.overflowMode = TextOverflowModes.Overflow;
+                if (!isShot && model.Combat.SavageRoles.Count == 1)
+                    portraitName = CombatPortraitProvider.GetDisplayName(model.Combat.SavageRoles[0]);
                 title.text = BuildTitle(model, portraitName);
                 ScrollingTitle.Attach(title, titleViewport);
-                CreateSummaryBadges(model, detailsRoot, conditionIcon);
-
-                TMP_Text details = CreateText(
-                    "Text",
-                    detailsRoot,
-                    TextAlignmentOptions.TopLeft,
-                    17f,
-                    new Color(0.90f, 0.90f, 0.87f));
-                details.text = BuildDetails(model);
-                float textHeight = TooltipFrame.Measure(details, detailsRoot.rect.width);
-                TooltipFrame.Clip(detailsRoot, details.rectTransform, textHeight,
-                    0f, 0f, 86f, 12f + requirementRows * RequirementRowHeight);
-                CreateInlineStatusIcons(details, model.Status);
-
-                float weaponBottom = (hasWeaponMods ? RequirementRowHeight : 0f) +
-                    (hasEquipment ? RequirementRowHeight : 0f);
-                CreateWeaponRow(model, detailsRoot, weaponBottom);
-                CreateWeaponModRow(detailsRoot, hasEquipment ? RequirementRowHeight : 0f);
-                CreateEquipmentRow(detailsRoot);
+                var doc = BuildDetails(model, title.text, revision, progress);
+                var body = TooltipBody.Create(panel, doc, _font, bodyWidth, conditionIcon);
+                body.Mount(detailsRoot, 0f, 0f, 46f, 8f + strips.Height);
+                strips.Mount();
             }
 
             private static Vector2 GetCrispNativeIconSize(Sprite sprite)
@@ -403,80 +469,6 @@ namespace ObjectsPreview.UI
                 return new Vector2(
                     Mathf.Round(width * shrink),
                     Mathf.Round(height * shrink));
-            }
-
-            private static void CreateInlineStatusIcons(
-                TMP_Text details,
-                StatusObjectivePreview status)
-            {
-                if (details == null || status == null)
-                {
-                    return;
-                }
-
-                var renderedNames = new HashSet<string>(StringComparer.Ordinal);
-                int iconIndex = 0;
-                for (int requirementIndex = 0;
-                    requirementIndex < status.Effects.Count;
-                    requirementIndex++)
-                {
-                    StatusEffectRequirement requirement = status.Effects[requirementIndex];
-                    if (requirement == null)
-                    {
-                        continue;
-                    }
-                    for (int effectIndex = 0;
-                        effectIndex < requirement.Effects.Count;
-                        effectIndex++)
-                    {
-                        string effectId = requirement.Effects[effectIndex];
-                        string displayName = StatusObjectiveFormatter.LocalizeEffect(effectId);
-                        if (string.IsNullOrEmpty(displayName) ||
-                            !renderedNames.Add("effect:" + displayName) ||
-                            !HealthEffectIconResolver.TryGetSprite(effectId, out Sprite sprite))
-                        {
-                            continue;
-                        }
-
-                        Image icon = CreateImage(
-                            "InlineStatusIcon." + iconIndex++,
-                            details.rectTransform);
-                        icon.sprite = sprite;
-                        icon.color = Color.white;
-                        icon.preserveAspect = true;
-                        icon.raycastTarget = false;
-                        InlineTextIconLayout.Attach(
-                            details,
-                            icon,
-                            "自身状态：" + displayName,
-                            new Vector2(20f, 20f),
-                            new Vector2(5f, 0f));
-                    }
-                }
-
-                for (int i = 0; i < status.BuffIds.Count; i++)
-                {
-                    string buffId = status.BuffIds[i];
-                    string displayName = StatusObjectiveFormatter.LocalizeBuff(buffId);
-                    if (string.IsNullOrEmpty(displayName) ||
-                        !renderedNames.Add("buff:" + displayName) ||
-                        !HealthEffectIconResolver.TryGetBuffSprite(buffId, out Sprite sprite))
-                    {
-                        continue;
-                    }
-
-                    Image icon = CreateImage("InlineBuffIcon." + iconIndex++, details.rectTransform);
-                    icon.sprite = sprite;
-                    icon.color = Color.white;
-                    icon.preserveAspect = true;
-                    icon.raycastTarget = false;
-                    InlineTextIconLayout.Attach(
-                        details,
-                        icon,
-                        "所需增益：" + displayName,
-                        new Vector2(20f, 20f),
-                        new Vector2(5f, 0f));
-                }
             }
 
             private void CreateWeaponRow(
@@ -502,7 +494,7 @@ namespace ObjectsPreview.UI
                 label.rectTransform.pivot = new Vector2(0f, 0f);
                 label.rectTransform.anchoredPosition = new Vector2(0f, bottomOffset + 92f);
                 label.rectTransform.sizeDelta = new Vector2(0f, 22f);
-                label.text = "任务要求武器";
+                label.text = model.Combat.WeaponTemplateIds.Count == 1 ? UiText.RequiredWeapon : UiText.ChooseWeapon;
 
                 int count = Math.Min(WeaponSlotCount, model.Combat.WeaponTemplateIds.Count);
                 for (int i = 0; i < count; i++)
@@ -532,7 +524,7 @@ namespace ObjectsPreview.UI
                         12f,
                         new Color(0.78f, 0.76f, 0.67f));
                     Stretch(fallback.rectTransform, 5f);
-                    fallback.text = "加载中";
+                    fallback.text = UiText.Loading;
                     _weaponCells.Add(cell);
                     _weaponIcons.Add(icon);
                     _weaponFallbacks.Add(fallback);
@@ -582,6 +574,7 @@ namespace ObjectsPreview.UI
                     if (visible)
                     {
                         string templateId = templateIds[itemIndex];
+                        TooltipItemLink.Bind(_weaponCells[slot], templateId);
                         fallback.text = SafeEquipmentName(templateId);
                         if (ItemIconCache.TryGet(templateId, out Sprite cached))
                         {
@@ -683,7 +676,7 @@ namespace ObjectsPreview.UI
                     bool statusAvailable = TryEquipmentSatisfied(condition, out bool satisfied);
                     AddEquipmentPages(
                         RuntimeApi.Groups(condition.equipmentInclusive),
-                        "必须",
+                        UiText.Required,
                         false,
                         conditionIndex,
                         conditions.Count,
@@ -691,7 +684,7 @@ namespace ObjectsPreview.UI
                         satisfied);
                     AddEquipmentPages(
                         RuntimeApi.Groups(condition.equipmentExclusive),
-                        "禁止",
+                        UiText.Forbidden,
                         true,
                         conditionIndex,
                         conditions.Count,
@@ -731,10 +724,10 @@ namespace ObjectsPreview.UI
                     AddChunkedWeaponModPages(
                         ids,
                         isExclusive
-                            ? "武器配件 · 禁止列表"
+                            ? UiText.BannedMods
                             : ids.Count == 1
-                                ? "武器配件 · 必须使用"
-                                : "武器配件 · 必须（任选其一）",
+                                ? UiText.RequiredMods
+                                : UiText.ChooseMod,
                         isExclusive,
                         isExclusive
                             ? RequirementVisualKind.Disabled
@@ -754,8 +747,8 @@ namespace ObjectsPreview.UI
                     AddChunkedWeaponModPages(
                         group,
                         string.Format(
-                            "武器配件 · {0}组合 {1}/{2}",
-                            isExclusive ? "禁止" : "必须",
+                            UiText.ModSet,
+                            isExclusive ? UiText.Forbidden : UiText.Required,
                             groupIndex + 1,
                             groups.Count),
                         isExclusive,
@@ -806,7 +799,11 @@ namespace ObjectsPreview.UI
                 _weaponModLabel.rectTransform.pivot = new Vector2(0f, 0f);
                 _weaponModLabel.rectTransform.anchoredPosition =
                     new Vector2(0f, bottomOffset + 92f);
-                _weaponModLabel.rectTransform.sizeDelta = new Vector2(0f, 22f);
+                _weaponModLabel.rectTransform.sizeDelta = new Vector2(-56f, 22f);
+                _weaponModLabel.enableAutoSizing = true;
+                _weaponModLabel.fontSizeMin = 11;
+                _weaponModLabel.fontSizeMax = 15;
+                _weaponModLabel.enableWordWrapping = false;
 
                 for (int i = 0; i < WeaponSlotCount; i++)
                 {
@@ -834,7 +831,7 @@ namespace ObjectsPreview.UI
                         13f,
                         new Color(0.78f, 0.76f, 0.67f));
                     Stretch(fallback.rectTransform, 4f);
-                    fallback.text = "配件";
+                    fallback.text = UiText.Mod;
 
                     TMP_Text banMark = CreateText(
                         "BanMark",
@@ -909,6 +906,7 @@ namespace ObjectsPreview.UI
                     }
 
                     string templateId = page.TemplateIds[slot];
+                    TooltipItemLink.Bind(_weaponModCells[slot], templateId);
                     fallback.text = SafeEquipmentName(templateId);
                     if (ItemIconCache.TryGet(templateId, out Sprite cached))
                     {
@@ -993,11 +991,11 @@ namespace ObjectsPreview.UI
                     }
                     AddChunkedEquipmentPages(
                         ids,
-                        "自身装备 · " + (ruleKind == "必须"
+                        UiText.GearPrefix + (!isExclusive
                             ? ids.Count == 1
-                                ? "必须使用"
-                                : "必须（任选其一）"
-                            : "禁止列表") + conditionSuffix,
+                                ? UiText.Required
+                                : UiText.AnyOne
+                            : UiText.Forbidden) + conditionSuffix,
                         statusAvailable,
                         satisfied,
                         isExclusive,
@@ -1027,7 +1025,7 @@ namespace ObjectsPreview.UI
                     AddChunkedEquipmentPages(
                         ids,
                         string.Format(
-                            "自身装备 · {0}组合 {1}/{2}{3}",
+                            UiText.GearSet,
                             ruleKind,
                             groupIndex + 1,
                             groups.Length,
@@ -1116,7 +1114,7 @@ namespace ObjectsPreview.UI
                         }
                         if (conflicts.Count > 0)
                         {
-                            messages.Add("冲突禁用装备：\n" +
+                            messages.Add(UiText.GearConflict +
                                 FormatEquipmentNamesLines(conflicts));
                         }
                     }
@@ -1161,14 +1159,14 @@ namespace ObjectsPreview.UI
                         IEnumerable<string> alternatives = inclusive
                             .Where(group => group != null && group.Length == 1)
                             .Select(group => group[0]);
-                        messages.Add("需要装备其中之一：" + FormatEquipmentNames(alternatives));
+                        messages.Add(UiText.OneOf + FormatEquipmentNames(alternatives));
                     }
                     else
                     {
                         List<string> closestMissing = missingByGroup
                             .OrderBy(group => group.Count)
                             .First();
-                        messages.Add("最接近的允许组合仍缺：" +
+                        messages.Add(UiText.StillMissing +
                             FormatEquipmentNames(closestMissing));
                     }
                 }
@@ -1241,7 +1239,7 @@ namespace ObjectsPreview.UI
                 string result = string.Join(" / ", names.ToArray());
                 if (ids.Count > shown)
                 {
-                    result += string.Format(" 等 {0} 项", ids.Count);
+                    result += string.Format(UiText.Total, ids.Count);
                 }
                 return result;
             }
@@ -1282,8 +1280,8 @@ namespace ObjectsPreview.UI
                         .Where(group => group != null && group.Count == 1)
                         .Select(group => group[0]);
                     lines.Add((isExclusive
-                        ? "禁止安装："
-                        : "必须安装（任选其一）：") + FormatEquipmentNames(ids));
+                        ? UiText.DoNotInstall
+                        : UiText.InstallOne) + FormatEquipmentNames(ids));
                     return;
                 }
 
@@ -1294,11 +1292,11 @@ namespace ObjectsPreview.UI
                     return;
                 }
                 string suffix = groups.Count > 1
-                    ? string.Format("（另有 {0} 种可选组合）", groups.Count - 1)
+                    ? string.Format(UiText.MoreSets, groups.Count - 1)
                     : string.Empty;
                 lines.Add((isExclusive
-                    ? "禁止同时安装："
-                    : "必须同时安装：") +
+                    ? UiText.ForbiddenTogether
+                    : UiText.RequiredTogether) +
                     FormatEquipmentNames(firstGroup) + suffix);
             }
 
@@ -1335,7 +1333,7 @@ namespace ObjectsPreview.UI
                     text + "</color>";
             }
 
-            private void CreateEquipmentRow(RectTransform parent)
+            private void CreateEquipmentRow(RectTransform parent, float bottomOffset)
             {
                 if (_equipmentPages.Count == 0)
                 {
@@ -1351,7 +1349,7 @@ namespace ObjectsPreview.UI
                 _equipmentLabel.rectTransform.anchorMin = new Vector2(0f, 0f);
                 _equipmentLabel.rectTransform.anchorMax = new Vector2(1f, 0f);
                 _equipmentLabel.rectTransform.pivot = new Vector2(0f, 0f);
-                _equipmentLabel.rectTransform.anchoredPosition = new Vector2(0f, 92f);
+                _equipmentLabel.rectTransform.anchoredPosition = new Vector2(0f, bottomOffset + 92f);
                 _equipmentLabel.rectTransform.sizeDelta = new Vector2(0f, 22f);
 
                 for (int i = 0; i < WeaponSlotCount; i++)
@@ -1362,7 +1360,7 @@ namespace ObjectsPreview.UI
                     rect.anchorMax = Vector2.zero;
                     rect.pivot = Vector2.zero;
                     rect.sizeDelta = new Vector2(WeaponCellSize, WeaponCellSize);
-                    rect.anchoredPosition = new Vector2(i * WeaponCellSpacing, 2f);
+                    rect.anchoredPosition = new Vector2(i * WeaponCellSpacing, bottomOffset + 2f);
                     cell.color = new Color(0.14f, 0.14f, 0.13f, 0.96f);
                     Outline border = cell.gameObject.AddComponent<Outline>();
                     border.effectDistance = new Vector2(1f, -1f);
@@ -1378,7 +1376,7 @@ namespace ObjectsPreview.UI
                         13f,
                         new Color(0.78f, 0.76f, 0.67f));
                     Stretch(fallback.rectTransform, 4f);
-                    fallback.text = "装备";
+                    fallback.text = UiText.Gear;
 
                     TMP_Text banMark = CreateText(
                         "BanMark",
@@ -1413,7 +1411,7 @@ namespace ObjectsPreview.UI
                 _equipmentPageText.rectTransform.anchorMin = new Vector2(0f, 0f);
                 _equipmentPageText.rectTransform.anchorMax = new Vector2(1f, 0f);
                 _equipmentPageText.rectTransform.pivot = new Vector2(1f, 0f);
-                _equipmentPageText.rectTransform.anchoredPosition = new Vector2(0f, 92f);
+                _equipmentPageText.rectTransform.anchoredPosition = new Vector2(0f, bottomOffset + 92f);
                 _equipmentPageText.rectTransform.sizeDelta = new Vector2(0f, 22f);
 
                 _equipmentPage = 0;
@@ -1428,18 +1426,8 @@ namespace ObjectsPreview.UI
                 }
 
                 EquipmentPage page = _equipmentPages[_equipmentPage];
-                string state = !page.StatusAvailable
-                    ? "读取中"
-                    : page.ConditionSatisfied ? "已符合" : "未符合";
-                Color statusColor = !page.StatusAvailable
-                    ? new Color(0.55f, 0.55f, 0.52f, 0.9f)
-                    : page.ConditionSatisfied
-                        ? new Color(0.40f, 0.78f, 0.25f, 0.95f)
-                        : new Color(0.82f, 0.34f, 0.24f, 0.95f);
-                _equipmentLabel.text = page.Label + " · " +
-                    Colorize(state, statusColor);
+                UpdateEquipmentLabel(page);
                 Color ruleColor = RequirementColor(page.VisualKind);
-                _equipmentLabel.color = ruleColor;
 
                 _equipmentRenderVersion++;
                 _equipmentLoad.Begin(page.TemplateIds.Count, Time.unscaledTime, Settings.ItemRotationInterval);
@@ -1461,6 +1449,7 @@ namespace ObjectsPreview.UI
                     }
 
                     string templateId = page.TemplateIds[slot];
+                    TooltipItemLink.Bind(_equipmentCells[slot], templateId);
                     fallback.text = SafeEquipmentName(templateId);
                     if (ItemIconCache.TryGet(templateId, out Sprite cached))
                     {
@@ -1534,52 +1523,61 @@ namespace ObjectsPreview.UI
                 {
                     // Category identifiers do not always have a loaded item template.
                 }
-                return "装备/类别";
+                return UiText.GearCategory;
             }
 
-            private void Update()
+            public void TickRuntime()
             {
                 float now = Time.unscaledTime;
-                if (_visualPages.Count > 1 && now >= _nextVisualRotation)
+                int step = ObjectiveCellInput.PageStep;
+                if (!ObjectiveCellInput.AutoRotate && step == 0) return;
+                if (_visualPages.Count > 1 && (step != 0 || now >= _nextVisualRotation))
                 {
                     _visualPages[_visualPage].SetActive(false);
-                    _visualPage = (_visualPage + 1) % _visualPages.Count;
+                    _visualPage = HoverState.NextPage(_visualPage, _visualPages.Count, step);
                     _visualPages[_visualPage].SetActive(true);
                     _nextVisualRotation = now + Settings.ItemRotationInterval;
                 }
 
-                if (_rotateAnyPortrait && now >= _nextPortraitRotation)
+                if (_visualPage == 0 && (_rotateAnyPortrait || _rotatePortraits) && (step != 0 || now >= _nextPortraitRotation))
                 {
-                    RotateAnyPortrait();
+                    RotatePortrait();
                     _nextPortraitRotation = now + Settings.ItemRotationInterval;
                 }
 
-                if (_equipmentPages.Count > 1 && _equipmentLoad.CanAdvance(now))
+                if (_equipmentPages.Count > 1 && (step != 0 || _equipmentLoad.CanAdvance(now)))
                 {
-                    _equipmentPage = (_equipmentPage + 1) % _equipmentPages.Count;
+                    _equipmentPage = HoverState.NextPage(_equipmentPage, _equipmentPages.Count, step);
                     ShowEquipmentPage();
                 }
 
-                if (_weaponModPages.Count > 1 && _weaponModLoad.CanAdvance(now))
+                if (_weaponModPages.Count > 1 && (step != 0 || _weaponModLoad.CanAdvance(now)))
                 {
-                    _weaponModPage = (_weaponModPage + 1) % _weaponModPages.Count;
+                    _weaponModPage = HoverState.NextPage(_weaponModPage, _weaponModPages.Count, step);
                     ShowWeaponModPage();
                 }
 
                 if (_model == null || _model.Combat == null ||
                     _model.Combat.WeaponTemplateIds.Count <= WeaponSlotCount ||
-                    !_weaponLoad.CanAdvance(now))
+                    (step == 0 && !_weaponLoad.CanAdvance(now)))
                 {
                     return;
                 }
 
                 int pageCount = (_model.Combat.WeaponTemplateIds.Count + WeaponSlotCount - 1) / WeaponSlotCount;
-                _weaponPage = (_weaponPage + 1) % pageCount;
+                _weaponPage = HoverState.NextPage(_weaponPage, pageCount, step);
                 ShowWeaponPage();
             }
 
-            private void RotateAnyPortrait()
+            private void RotatePortrait()
             {
+                if (_rotatePortraits)
+                {
+                    _portraitIndex = HoverState.NextPage(_portraitIndex, _portraitCarousel.Count, ObjectiveCellInput.PageStep);
+                    ApplyPortrait(_portraitCarousel[_portraitIndex]);
+                    return;
+                }
+
                 Sprite previous = _portraitImage != null ? _portraitImage.sprite : null;
                 if (CombatPortraitProvider.TryGetRandomPortrait(previous, out Sprite portrait, out string ignoredName))
                 {
@@ -1594,6 +1592,9 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
+                if (_portraitCaption != null && _portraitIndex < _portraitLabels.Count)
+                    _portraitCaption.text = _portraitLabels[_portraitIndex] +
+                        (_portraitCarousel.Count > 1 ? $"  {_portraitIndex+1}/{_portraitCarousel.Count}" : "");
                 _portraitImage.sprite = portrait;
                 _portraitImage.enabled = true;
                 if (_portraitFallback != null)
@@ -1612,348 +1613,99 @@ namespace ObjectsPreview.UI
             {
                 if (model.Kind == ObjectivePreviewKind.Shot)
                 {
-                    return "命中部位";
+                    return UiText.HitParts;
                 }
 
-                return string.IsNullOrEmpty(portraitName)
-                    ? "击杀目标"
-                    : "击杀目标 · " + portraitName;
+                if (model.Combat.SavageRoles.Count > 1)
+                    return string.Format(UiText.KillTypes, model.Combat.SavageRoles.Count);
+                return string.IsNullOrEmpty(portraitName) ? UiText.KillTarget : UiText.KillPrefix + portraitName;
             }
 
-            private void CreateSummaryBadges(
-                ObjectivePreviewModel model,
-                RectTransform parent,
-                Sprite conditionIcon)
+            private void UpdateEquipmentLabel(EquipmentPage page)
+            {
+                string state = !page.StatusAvailable
+                    ? UiText.Checking
+                    : page.ConditionSatisfied ? UiText.Met : UiText.Unmet;
+                Color statusColor = !page.StatusAvailable
+                    ? new Color(0.55f, 0.55f, 0.52f, 0.9f)
+                    : page.ConditionSatisfied
+                        ? new Color(0.40f, 0.78f, 0.25f, 0.95f)
+                        : new Color(0.82f, 0.34f, 0.24f, 0.95f);
+                _equipmentLabel.text = page.Label + " · " +
+                    Colorize(state, statusColor);
+                Color ruleColor = RequirementColor(page.VisualKind);
+                _equipmentLabel.color = ruleColor;
+                _equipmentLabel.rectTransform.sizeDelta = new Vector2(-50, 22);
+                _equipmentLabel.enableAutoSizing = true;
+                _equipmentLabel.fontSizeMin = 11;
+                _equipmentLabel.fontSizeMax = 15;
+                _equipmentLabel.enableWordWrapping = false;
+            }
+
+            private TooltipContent BuildDetails(ObjectivePreviewModel model, string title,
+                Func<int> revision, Func<double?> progress)
             {
                 CombatObjectivePreview combat = model.Combat;
-                RectTransform row = CreateRect("SummaryBadges", parent);
-                row.anchorMin = new Vector2(0f, 1f);
-                row.anchorMax = new Vector2(1f, 1f);
-                row.pivot = new Vector2(0f, 1f);
-                row.anchoredPosition = new Vector2(0f, -40f);
-                row.sizeDelta = new Vector2(0f, 36f);
-
-                Color countBorder = model.Kind == ObjectivePreviewKind.Shot
-                    ? new Color(0.30f, 0.62f, 0.58f, 0.95f)
-                    : new Color(0.66f, 0.30f, 0.22f, 0.95f);
-                RectTransform countBadge = CreateSummaryBadge(
-                    "CountBadge",
-                    row,
-                    0f,
-                    132f,
-                    new Color(0.12f, 0.13f, 0.12f, 0.98f),
-                    countBorder);
-
-                float countTextLeft = 10f;
-                if (conditionIcon != null)
+                var doc = new TooltipContent(title);
+                doc.Bind(10, TooltipGlyph.Progress, () =>
                 {
-                    Image icon = CreateImage("ConditionIcon", countBadge);
-                    icon.rectTransform.anchorMin = new Vector2(0f, 0.5f);
-                    icon.rectTransform.anchorMax = new Vector2(0f, 0.5f);
-                    icon.rectTransform.pivot = new Vector2(0f, 0.5f);
-                    icon.rectTransform.anchoredPosition = new Vector2(8f, 0f);
-                    icon.rectTransform.sizeDelta = new Vector2(24f, 24f);
-                    icon.sprite = conditionIcon;
-                    icon.color = new Color(0.92f, 0.88f, 0.74f, 1f);
-                    icon.preserveAspect = true;
-                    countTextLeft = 38f;
-                }
+                    double? current = progress();
+                    string verb = model.Kind == ObjectivePreviewKind.Shot ? UiText.Hit : UiText.Kill;
+                    int total = Math.Max(1, model.RequiredCount);
+                    return current.HasValue ? $"{verb}  {Math.Floor(current.Value)} / {total}" : $"{verb} × {total}";
+                }, compact: true);
+                if (combat.DaytimeFrom != 0 || combat.DaytimeTo != 0)
+                    doc.Add(11, TooltipGlyph.Clock, $"{combat.DaytimeFrom:00}:00–{combat.DaytimeTo:00}:00", true);
 
-                TMP_Text countText = CreateText(
-                    "Count",
-                    countBadge,
-                    TextAlignmentOptions.MidlineLeft,
-                    16f,
-                    new Color(0.92f, 0.90f, 0.84f));
-                Stretch(countText.rectTransform, 0f);
-                countText.rectTransform.offsetMin = new Vector2(countTextLeft, 0f);
-                countText.rectTransform.offsetMax = new Vector2(-8f, 0f);
-                countText.text = string.Format(
-                    "{0} × {1}",
-                    model.Kind == ObjectivePreviewKind.Shot ? "命中" : "击杀",
-                    Math.Max(1, model.RequiredCount));
-
-                if (combat.DaytimeFrom == 0 && combat.DaytimeTo == 0)
-                {
-                    return;
-                }
-
-                bool isNight = IsNightTimeRange(combat.DaytimeFrom, combat.DaytimeTo);
-                Color timeColor = isNight
-                    ? new Color(0.35f, 0.48f, 0.76f, 1f)
-                    : new Color(0.88f, 0.66f, 0.24f, 1f);
-                RectTransform timeBadge = CreateSummaryBadge(
-                    "TimeBadge",
-                    row,
-                    140f,
-                    218f,
-                    new Color(0.12f, 0.13f, 0.12f, 0.98f),
-                    timeColor);
-
-                Image accent = CreateImage("TimeAccent", timeBadge);
-                accent.rectTransform.anchorMin = new Vector2(0f, 0.5f);
-                accent.rectTransform.anchorMax = new Vector2(0f, 0.5f);
-                accent.rectTransform.pivot = new Vector2(0f, 0.5f);
-                accent.rectTransform.anchoredPosition = new Vector2(7f, 0f);
-                accent.rectTransform.sizeDelta = new Vector2(5f, 22f);
-                accent.color = timeColor;
-
-                TMP_Text timeText = CreateText(
-                    "Time",
-                    timeBadge,
-                    TextAlignmentOptions.MidlineLeft,
-                    16f,
-                    new Color(0.92f, 0.90f, 0.84f));
-                Stretch(timeText.rectTransform, 0f);
-                timeText.rectTransform.offsetMin = new Vector2(19f, 0f);
-                timeText.rectTransform.offsetMax = new Vector2(-8f, 0f);
-                timeText.text = string.Format(
-                    "{0}  {1:00}:00–{2:00}:00",
-                    isNight ? "夜间" : "日间",
-                    combat.DaytimeFrom,
-                    combat.DaytimeTo);
-            }
-
-            private static RectTransform CreateSummaryBadge(
-                string name,
-                Transform parent,
-                float x,
-                float width,
-                Color background,
-                Color borderColor)
-            {
-                Image badge = CreateImage(name, parent);
-                RectTransform rect = badge.rectTransform;
-                rect.anchorMin = new Vector2(0f, 0.5f);
-                rect.anchorMax = new Vector2(0f, 0.5f);
-                rect.pivot = new Vector2(0f, 0.5f);
-                rect.anchoredPosition = new Vector2(x, 0f);
-                rect.sizeDelta = new Vector2(width, 32f);
-                badge.color = background;
-
-                Image top = CreateImage("TopBorder", rect);
-                top.rectTransform.anchorMin = new Vector2(0f, 1f);
-                top.rectTransform.anchorMax = new Vector2(1f, 1f);
-                top.rectTransform.pivot = new Vector2(0.5f, 1f);
-                top.rectTransform.anchoredPosition = Vector2.zero;
-                top.rectTransform.sizeDelta = new Vector2(0f, 1.5f);
-                top.color = borderColor;
-
-                Image bottom = CreateImage("BottomBorder", rect);
-                bottom.rectTransform.anchorMin = new Vector2(0f, 0f);
-                bottom.rectTransform.anchorMax = new Vector2(1f, 0f);
-                bottom.rectTransform.pivot = new Vector2(0.5f, 0f);
-                bottom.rectTransform.anchoredPosition = Vector2.zero;
-                bottom.rectTransform.sizeDelta = new Vector2(0f, 1.5f);
-                bottom.color = borderColor;
-
-                Image left = CreateImage("LeftBorder", rect);
-                left.rectTransform.anchorMin = new Vector2(0f, 0f);
-                left.rectTransform.anchorMax = new Vector2(0f, 1f);
-                left.rectTransform.pivot = new Vector2(0f, 0.5f);
-                left.rectTransform.anchoredPosition = Vector2.zero;
-                left.rectTransform.sizeDelta = new Vector2(1.5f, 0f);
-                left.color = borderColor;
-
-                Image right = CreateImage("RightBorder", rect);
-                right.rectTransform.anchorMin = new Vector2(1f, 0f);
-                right.rectTransform.anchorMax = new Vector2(1f, 1f);
-                right.rectTransform.pivot = new Vector2(1f, 0.5f);
-                right.rectTransform.anchoredPosition = Vector2.zero;
-                right.rectTransform.sizeDelta = new Vector2(1.5f, 0f);
-                right.color = borderColor;
-                return rect;
-            }
-
-            private string BuildDetails(ObjectivePreviewModel model)
-            {
-                CombatObjectivePreview combat = model.Combat;
-                var builder = new StringBuilder();
-
-                string failureDetails = QuestFailureFormatter.Build(
-                    model.Failure,
-                    model.MapInternalNames);
-                if (!string.IsNullOrEmpty(failureDetails))
-                {
-                    builder.AppendLine(failureDetails).AppendLine();
-                }
-                string compositionDetails = ObjectiveCompositionFormatter.BuildPriorityBlock(model);
-                if (!string.IsNullOrEmpty(compositionDetails))
-                {
-                    builder.AppendLine(compositionDetails).AppendLine();
-                }
-
-                List<string> roles = new List<string>();
-                for (int i = 0; i < combat.SavageRoles.Count; i++)
-                {
-                    AddUniqueDisplayName(
-                        roles,
-                        CombatPortraitProvider.GetDisplayName(combat.SavageRoles[i]));
-                }
-                if (roles.Count > 0)
-                {
-                    builder.Append("角色：").Append(string.Join(" / ", roles.ToArray())).AppendLine();
-                }
-                else if (!string.IsNullOrEmpty(combat.Target))
-                {
-                    builder.Append("目标：")
-                        .Append(CombatPortraitProvider.GetDisplayName(combat.Target))
-                        .AppendLine();
-                }
-
-                if (model.MapInternalNames.Count > 0)
-                {
-                    builder.Append("地图要求：")
-                        .Append(DynamicMapsBridge.BuildMapDisplayNames(model.MapInternalNames))
-                        .AppendLine();
-                }
-                if (model.DescriptionMentionsUnstructuredArea)
-                {
-                    builder.AppendLine(
-                        "<color=#D9B45A>位置说明：任务文案提到具体区域，但结构化条件没有区域 ID；游戏只判定整张地图。</color>");
-                }
-
-                if (combat.BodyParts.Count > 0)
-                {
-                    builder.Append("部位：").Append(JoinBodyParts(combat.BodyParts)).AppendLine();
-                }
-                if (combat.Distance > 0)
-                {
-                    builder.Append("距离：")
-                        .Append(StatusObjectiveFormatter.CompareSymbol(combat.DistanceCompareMethod))
-                        .Append(combat.Distance)
-                        .Append(" 米")
-                        .AppendLine();
-                }
-                if (combat.WeaponCategoryIds.Count > 0)
-                {
-                    builder.Append("武器类别限制：")
-                        .Append(combat.WeaponCategoryIds.Count)
-                        .Append(" 项")
-                        .AppendLine();
-                }
-                if (combat.InclusiveWeaponModGroups > 0 || combat.ExclusiveWeaponModGroups > 0)
-                {
-                    builder.Append("武器配件限制：包含 ")
-                        .Append(combat.InclusiveWeaponModGroups)
-                        .Append(" 组 / 排除 ")
-                        .Append(combat.ExclusiveWeaponModGroups)
-                        .Append(" 组")
-                        .AppendLine();
-                    // The paging row below already shows every allowed/forbidden
-                    // attachment with its semantic border and ban mark. Keep the
-                    // long text list only as a fallback when no visual page exists.
-                    if (_weaponModPages.Count == 0)
-                    {
-                        string weaponModDetails = BuildWeaponModDetails(combat);
-                        if (!string.IsNullOrEmpty(weaponModDetails))
-                        {
-                            builder.Append(weaponModDetails).AppendLine();
-                        }
-                    }
-                }
-                if (combat.InclusiveEnemyEquipmentGroups > 0 || combat.ExclusiveEnemyEquipmentGroups > 0)
-                {
-                    builder.Append("敌人装备限制：包含 ")
-                        .Append(combat.InclusiveEnemyEquipmentGroups)
-                        .Append(" 组 / 排除 ")
-                        .Append(combat.ExclusiveEnemyEquipmentGroups)
-                        .Append(" 组")
-                        .AppendLine();
-                }
+                var roles = new List<string>();
+                foreach (string role in combat.SavageRoles)
+                    AddUniqueDisplayName(roles, CombatPortraitProvider.GetDisplayName(role));
+                if (roles.Count == 0 && !string.IsNullOrEmpty(combat.Target))
+                    AddUniqueDisplayName(roles, CombatPortraitProvider.GetDisplayName(combat.Target));
+                bool detailed = ObjectiveCellInput.Expanded || !Settings.ExpandEnabled;
+                if (roles.Count > 0 && (roles.Count <= 3 || detailed) &&
+                    !(roles.Count == 1 && title.EndsWith(" · " + roles[0], StringComparison.Ordinal)))
+                    doc.Add(15, TooltipGlyph.Target, string.Join(" / ", roles));
+                else if (roles.Count > 3 && _portraitCaption == null)
+                    doc.Add(15, TooltipGlyph.Target, string.Join(" / ", roles.GetRange(0, 2)) + string.Format(UiText.RoleCount, roles.Count));
+                if (combat.ZoneIds.Count > 0)
+                    doc.Add(22, TooltipGlyph.Map, string.Format(UiText.ZoneCount, combat.ZoneIds.Count) +
+                        (_areaPreview == null ? "" : " · " + _areaPreview.DisplaySource));
+                if (_weaponModPages.Count == 0 && combat.InclusiveWeaponModGroups + combat.ExclusiveWeaponModGroups > 0)
+                    doc.Add(45, TooltipGlyph.Tool, string.Format(UiText.ModCounts, combat.InclusiveWeaponModGroups, combat.ExclusiveWeaponModGroups) +
+                        BuildWeaponModDetails(combat));
+                else if (combat.ExclusiveWeaponModGroups > 0)
+                    doc.Add(7, TooltipGlyph.Warning, string.Format(UiText.ForbiddenModCount, combat.ExclusiveWeaponModGroups), true);
                 if (combat.PlayerEquipmentConditions.Count > 0)
                 {
-                    int inclusiveGroups = 0;
-                    int exclusiveGroups = 0;
-                    bool available = _inventory != null;
-                    bool satisfied = true;
-                    for (int i = 0; i < combat.PlayerEquipmentConditions.Count; i++)
+                    if (_equipmentPages.Exists(p => p.IsExclusive))
+                        doc.Add(7, TooltipGlyph.Warning, UiText.BannedGear, true);
+                    bool initial = true;
+                    doc.Bind(46, TooltipGlyph.Armor, () =>
                     {
-                        ConditionEquipment equipment = combat.PlayerEquipmentConditions[i];
-                        inclusiveGroups += equipment.equipmentInclusive != null
-                            ? equipment.equipmentInclusive.Length
-                            : 0;
-                        exclusiveGroups += equipment.equipmentExclusive != null
-                            ? equipment.equipmentExclusive.Length
-                            : 0;
-                        if (!TryEquipmentSatisfied(equipment, out bool conditionSatisfied))
+                        if (!initial)
                         {
-                            available = false;
+                            BuildEquipmentPages();
+                            if (_equipmentLabel != null && _equipmentPage < _equipmentPages.Count)
+                                UpdateEquipmentLabel(_equipmentPages[_equipmentPage]);
                         }
-                        else
-                        {
-                            satisfied &= conditionSatisfied;
-                        }
-                    }
-                    string status = !available
-                        ? "读取中"
-                        : satisfied
-                            ? "<color=#80D85A>已符合</color>"
-                            : "<color=#E06A52>未符合</color>";
-                    builder.Append("自身装备：")
-                        .Append(status)
-                        .Append("（必须 ")
-                        .Append(inclusiveGroups)
-                        .Append(" 组 / 禁止 ")
-                        .Append(exclusiveGroups)
-                        .Append(" 组）")
-                        .AppendLine();
-                    if (available && !satisfied)
-                    {
-                        string problemDetails = BuildEquipmentProblemDetails(
-                            combat.PlayerEquipmentConditions);
-                        if (!string.IsNullOrEmpty(problemDetails))
-                        {
-                            builder.Append("<color=#E06A52>")
-                                .Append(problemDetails)
-                                .Append("</color>")
-                                .AppendLine();
-                        }
-                    }
+                        initial = false;
+                        bool known = _equipmentPages.Count > 0 && _equipmentPages.TrueForAll(p => p.StatusAvailable);
+                        bool satisfied = known && _equipmentPages.TrueForAll(p => p.ConditionSatisfied);
+                        string state = !known ? UiText.Unverified : satisfied ?
+                            UiText.MetGreen : UiText.UnmetRed;
+                        string problem = known && !satisfied ? BuildEquipmentProblemDetails(combat.PlayerEquipmentConditions) : "";
+                        return string.Format(UiText.GearState, state) + (string.IsNullOrEmpty(problem) ? "" : "\n" + problem);
+                    }, revision);
                 }
-                if (combat.ResetOnSessionEnd &&
-                    (model.Composition == null || model.Composition.Root == null ||
-                     model.Composition.Root.Condition == null ||
-                     !RuntimeApi.Resets(model.Composition.Root.Condition)))
-                {
-                    builder.AppendLine("限制：必须在单局内完成");
-                }
-                if (combat.ZoneIds.Count > 0)
-                {
-                    builder.Append("限定区域：")
-                        .Append(combat.ZoneIds.Count)
-                        .Append(" 个");
-                    if (_areaPreview != null)
-                    {
-                        builder.Append("（").Append(_areaPreview.DisplaySource).Append("）");
-                    }
-                    builder.AppendLine();
-                }
-                string statusDetails = StatusObjectiveFormatter.Build(model.Status);
-                if (!string.IsNullOrEmpty(statusDetails))
-                {
-                    builder.AppendLine("状态条件：");
-                    builder.AppendLine(statusDetails);
-                }
-                if (!string.IsNullOrEmpty(model.Description))
-                {
-                    builder.AppendLine()
-                        .AppendLine("<color=#8F8F88>任务原文</color>")
-                        .Append(model.Description);
-                }
-                return builder.ToString();
-            }
-
-            private static bool IsNightTimeRange(int fromHour, int toHour)
-            {
-                return fromHour >= 18 || toHour <= 6;
+                return ObjectiveModules.Compose(model, doc);
             }
 
             private static string GetPrimaryStatusLabel(StatusObjectivePreview status)
             {
                 if (status == null)
                 {
-                    return "状态条件";
+                    return UiText.StatusCondition;
                 }
 
                 for (int requirementIndex = 0;
@@ -1973,9 +1725,9 @@ namespace ObjectsPreview.UI
                 }
                 if (status.Times.Count > 0)
                 {
-                    return "持续时间条件";
+                    return UiText.DurationCondition;
                 }
-                return "状态条件";
+                return UiText.StatusCondition;
             }
 
             private static void AddUniqueDisplayName(List<string> values, string value)
@@ -2038,16 +1790,6 @@ namespace ObjectsPreview.UI
                 rect.anchorMax = Vector2.one;
                 rect.offsetMin = new Vector2(inset, inset);
                 rect.offsetMax = new Vector2(-inset, -inset);
-            }
-
-            private static string JoinBodyParts(IList<string> parts)
-            {
-                var names = new List<string>();
-                for (int i = 0; i < parts.Count; i++)
-                {
-                    names.Add(BodyPartDiagramFactory.LocalizedName(parts[i]));
-                }
-                return string.Join(" / ", names.ToArray());
             }
 
             private void OnDestroy()
@@ -2166,13 +1908,13 @@ namespace ObjectsPreview.UI
         {
             switch (bodyPart)
             {
-                case "Head": return "头部";
-                case "Chest": return "胸部";
-                case "Stomach": return "腹部";
-                case "LeftArm": return "左臂";
-                case "RightArm": return "右臂";
-                case "LeftLeg": return "左腿";
-                case "RightLeg": return "右腿";
+                case "Head": return UiText.Head;
+                case "Chest": return UiText.Chest;
+                case "Stomach": return UiText.Stomach;
+                case "LeftArm": return UiText.LeftArm;
+                case "RightArm": return UiText.RightArm;
+                case "LeftLeg": return UiText.LeftLeg;
+                case "RightLeg": return UiText.RightLeg;
                 default: return bodyPart ?? string.Empty;
             }
         }

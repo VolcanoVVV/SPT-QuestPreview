@@ -50,6 +50,9 @@ try {
     foreach ($file in $projects) {
         Run-Checked 'dotnet' (@('build', $file) + $buildArguments + '-p:DeployToGame=false')
     }
+    if ($be) {
+        Run-Checked 'pwsh' @('-NoProfile','-File',(Join-Path $PSScriptRoot 'audit_condition_templates.ps1'),'-GamePath',$game)
+    }
     $tests = if ($be) { 'test_il2cpp.ps1','test_server_component.ps1' } else { 'test_regressions.ps1','test_server_component.ps1' }
     foreach ($test in $tests) {
         Run-Checked 'pwsh' @('-NoProfile', '-File', (Join-Path $PSScriptRoot $test),
@@ -57,13 +60,18 @@ try {
     }
     Run-Checked 'dotnet' @('run','--project','tools/IconCacheRegression','-c',$Configuration)
     if ($be) {
-        Run-Checked 'pwsh' @('-NoProfile','-File',(Join-Path $PSScriptRoot 'audit_condition_templates.ps1'),'-GamePath',$game)
+        Run-Checked 'dotnet' @('run','--project','tools/TooltipRegression','-c',$Configuration,'--',
+            (Join-Path $game 'SPT_Runtime/SPT_Data/database/templates/quests.json'))
     }
-
     $clientInstalled = Join-Path $clientDirectory 'Volcano-ObjectsPreview.dll'
     $serverInstalled = Join-Path $serverDirectory 'Volcano-ObjectsPreview.Server.dll'
+    $serverSource = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/$serverTarget$Configuration/net10.0/Volcano-ObjectsPreview.Server.dll"
+    $sameServer = (Test-Path -LiteralPath $serverInstalled -PathType Leaf) -and
+        ((Get-FileHash -LiteralPath $serverSource).Hash -eq (Get-FileHash -LiteralPath $serverInstalled).Hash)
+    if ($sameServer) { Write-Output 'Server SHA256 already matches. Backing up and verifying without rewriting identical bytes.' }
     # Check both destinations before changing either installation.
     $blocked = foreach ($path in @($clientInstalled, $serverInstalled)) {
+        if ($path -eq $serverInstalled -and $sameServer) { continue }
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             try {
                 $stream = [IO.File]::Open($path, 'Open', 'Write', 'Read')
@@ -104,7 +112,6 @@ try {
     }
 
     $clientSource = Join-Path $project "$clientOutput/Volcano-ObjectsPreview.dll"
-    $serverSource = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/$serverTarget$Configuration/net10.0/Volcano-ObjectsPreview.Server.dll"
     $clientHash = Assert-SameFile $clientSource $clientInstalled
     $serverHash = Assert-SameFile $serverSource $serverInstalled
     $sourceData = Join-Path $project "$clientOutput/data"
@@ -143,6 +150,7 @@ try {
         ClientSHA256 = $clientHash
         Server = $serverInstalled
         ServerSHA256 = $serverHash
+        ServerAlreadyMatched = $sameServer
         CustomGuidePreserved = [bool]$guideBefore
         Backup = $backup
     }

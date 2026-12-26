@@ -52,9 +52,10 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Conditions\ConditionTemplateRegistry.cs" />
+    <Compile Include="Conditions\ConditionGraphSnapshot.cs" />
     <Compile Include="Conditions\ObjectiveClassifier.cs" />
     <Compile Include="Conditions\SpatialObjectiveResolver.cs" />
-    <Compile Include="Integrations\DynamicMaps*.cs" />
+    <Compile Include="Compatibility\DynamicMaps\*.cs" />
     <Compile Include="Integrations\ExtractionPreviewProvider.cs" />
     <Compile Include="Integrations\ObjectiveNavigationBridge.cs" />
     <Compile Include="Integrations\AreaGeometryProvider.cs" />
@@ -65,6 +66,7 @@
     <Compile Include="Integrations\WeaponBuildLauncher.cs" />
     <Compile Include="Integrations\WeaponBuildRecommendationProvider.cs" />
     <Compile Include="Integrations\ObjectiveGuideProvider.cs" />
+    <Compile Include="Integrations\MapNameCatalog.cs" />
     <Compile Include="Models\ObjectivePreviewModel.cs" />
     <Compile Include="Models\ObjectiveCompositionModel.cs" />
     <Compile Include="Models\WeaponBuildReport.cs" />
@@ -87,6 +89,11 @@
     <Compile Include="UI\StatusObjectiveFormatter.cs" />
     <Compile Include="UI\ItemIconCache.cs" />
     <Compile Include="UI\TooltipLayout.cs" />
+    <Compile Include="UI\TooltipPool.cs" />
+    <Compile Include="UI\ObjectiveRuntimeScheduler.cs" />
+    <Compile Include="UI\RuntimeTaskPump.cs" />
+    <Compile Include="UI\TooltipRuntimeScheduler.cs" />
+    <Compile Include="UI\RuntimeComponentScheduler.cs" />
     <Compile Include="UI\TooltipPageLoadState.cs" />
     <Compile Include="UI\ItemTooltipCarousel.cs" />
     <Compile Include="UI\ItemRequirementFormatter.cs" />
@@ -96,7 +103,9 @@
     <Compile Include="UI\AreaObjectiveTooltip.cs" />
     <Compile Include="UI\ObjectivePreviewController*.cs" />
     <Compile Include="ObjectsPreviewPlugin.cs" />
+    <Compile Include="UiText.cs" />
     <Compile Include="Settings.cs" />
+    <Compile Include="Compatibility\ConfigurationManager\*.cs" />
     <Compile Include="RuntimeApi.cs" />
     <Compile Include="Integrations\PreviewJson.cs" />
   </ItemGroup>

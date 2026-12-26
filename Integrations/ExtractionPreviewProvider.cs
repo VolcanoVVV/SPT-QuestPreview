@@ -81,7 +81,7 @@ namespace ObjectsPreview.Integrations
 
         private static string CanonicalMap(string map)
         {
-            if (string.Equals(map, "Sandbox_high", StringComparison.OrdinalIgnoreCase)) return "Sandbox";
+            if (MapNameCatalog.IsCenterArea(map)) return "Sandbox";
             if (string.Equals(map, "factory4_night", StringComparison.OrdinalIgnoreCase)) return "factory4_day";
             return map;
         }

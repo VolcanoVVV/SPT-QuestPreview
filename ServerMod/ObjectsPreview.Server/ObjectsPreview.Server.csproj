@@ -21,6 +21,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="StoryTriggers.json" LogicalName="StoryTriggers.json" Condition="'$(IsBE)' == 'true'" />
+    <Compile Include="..\..\Compatibility\Server\**\*.cs" />
     <Reference Include="SPTarkov.DI">
       <HintPath>$(SPTRoot)\SPT_Runtime\SPTarkov.DI.dll</HintPath>
       <Private>false</Private>
@@ -47,7 +49,17 @@
 
   <Target Name="DeployServerMod" AfterTargets="Build" Condition="'$(DeployToGame)' == 'true'">
     <MakeDir Directories="$(ServerModOutput)" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ServerModOutput)" SkipUnchangedFiles="true" />
+    <!-- A running server can hold an identical DLL open. Recheck the bytes at the
+         copy boundary, since timestamps on the game volume can differ by a second. -->
+    <GetFileHash Files="$(TargetPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="BuiltServerHash" />
+    </GetFileHash>
+    <GetFileHash Files="$(ServerModOutput)\$(TargetFileName)" Algorithm="SHA256"
+                 Condition="Exists('$(ServerModOutput)\$(TargetFileName)')">
+      <Output TaskParameter="Hash" PropertyName="InstalledServerHash" />
+    </GetFileHash>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ServerModOutput)"
+          Condition="'$(BuiltServerHash)' == '' Or '$(BuiltServerHash)' != '$(InstalledServerHash)'" />
     <Delete Files="$(LegacyServerModOutput)\ObjectsPreview.Server.dll"
             Condition="Exists('$(LegacyServerModOutput)\ObjectsPreview.Server.dll')" />
     <Delete Files="$(ServerModOutput)\ObjectsPreview.Server.dll"

@@ -19,6 +19,7 @@ namespace ObjectsPreview.Integrations
         private static readonly Dictionary<(Type, string, Type, Type, Type), MethodInfo> Methods = new();
         private static readonly Dictionary<string, Type> Types = new();
         private static ConditionalWeakTable<object, Snapshot> _definitions = new();
+        private static IDynamicMapsVersionAdapter _adapter;
 
         private sealed class Snapshot
         {
@@ -29,6 +30,7 @@ namespace ObjectsPreview.Integrations
         internal static void Reset()
         {
             _definitions = new ConditionalWeakTable<object, Snapshot>();
+            _adapter = null;
             Types.Clear();
             Properties.Clear();
             Fields.Clear();
@@ -44,6 +46,50 @@ namespace ObjectsPreview.Integrations
         }
 
         internal static Type QuestUtils => Utility("QuestUtils");
+
+        internal static string AdapterId => EnsureAdapter().Id;
+
+        private static IDynamicMapsVersionAdapter EnsureAdapter()
+        {
+            if (_adapter != null)
+                return _adapter;
+
+            IDynamicMapsVersionAdapter current = new DynamicMaps14Adapter();
+            if (current.IsAvailable)
+                return _adapter = current;
+
+            current = new DynamicMapsLegacyAdapter();
+            return _adapter = current.IsAvailable ? current : new DynamicMapsUnavailableAdapter();
+        }
+
+        internal static Type FindLoadedType(string name)
+        {
+            string key = "component:" + name;
+            if (Types.TryGetValue(key, out Type cached)) return cached;
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (!string.Equals(assembly.GetName().Name, "DynamicMaps", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                Type direct = assembly.GetType("DynamicMaps.UI.Components." + name, false);
+                if (direct != null) return Types[key] = direct;
+                // Allow namespace changes without scanning unrelated IL2CPP assemblies.
+                Type[] candidates;
+                try { candidates = assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException ex) { candidates = ex.Types; }
+                foreach (Type candidate in candidates)
+                    if (candidate?.Name == name) return Types[key] = candidate;
+            }
+            return null;
+        }
+
+        internal static MethodInfo LayerFactory(Type definition)
+        {
+            if (definition == null) return null;
+            MethodInfo factory = Method(FindLoadedType("MapLayer"), "Create",
+                new[] { typeof(GameObject), typeof(string), definition, typeof(float) });
+            return factory != null && factory.IsStatic && typeof(Component).IsAssignableFrom(factory.ReturnType)
+                ? factory : null;
+        }
 
         private static T Find<T>(Type type, string name, Func<Type, string, T> lookup) where T : MemberInfo
         {
@@ -122,19 +168,12 @@ namespace ObjectsPreview.Integrations
 
         internal static Sprite LoadLayer(object layer)
         {
-            var signature = new[] { layer.GetType() };
-            MethodInfo load = Method(Utility("TextureUtils"), "GetOrLoadMapSprite", signature)
-                ?? Method(Utility("SvgUtils"), "GetOrLoadCachedSprite", signature);
-            return load?.Invoke(null, new[] { layer }) as Sprite;
+            return layer == null ? null : EnsureAdapter().LoadLayer(layer);
         }
 
         internal static object CreateMarker(Vector3 position, string name, string description)
         {
-            const string factory = "CreateQuestMapMarkerDef";
-            MethodInfo legacy = Method(QuestUtils, factory, new[] { typeof(Vector3), typeof(string), typeof(string) });
-            if (legacy != null) return legacy.Invoke(null, new object[] { position, name, description });
-            return Method(QuestUtils, factory, new[] { typeof(Vector3), typeof(string) })
-                ?.Invoke(null, new object[] { position, name });
+            return EnsureAdapter().CreateMarker(position, name, description);
         }
 
         private static void ZoomLegacy(object mapView, float targetZoom)
@@ -175,6 +214,64 @@ namespace ObjectsPreview.Integrations
 
         internal static bool Center(object screen, object view, Vector3 map, float targetZoom)
         {
+            return view != null && EnsureAdapter().Center(screen, view, map, targetZoom);
+        }
+
+        internal static MethodInfo QuestFactoryMethod(Type[] signature) =>
+            Method(QuestUtils, "CreateQuestMapMarkerDef", signature);
+
+        internal static Sprite InvokeLayerLoader(object layer, bool preferTextureUtility)
+        {
+            Type layerType = layer?.GetType();
+            if (layerType == null)
+                return null;
+            var signature = new[] { layerType };
+            MethodInfo load = null;
+            if (preferTextureUtility)
+            {
+                load = Method(Utility("TextureUtils"), "GetOrLoadMapSprite", signature) ??
+                    CompatibleMethod(Utility("TextureUtils"), "GetOrLoadMapSprite", layerType) ??
+                    Method(Utility("SvgUtils"), "GetOrLoadCachedSprite", signature) ??
+                    CompatibleMethod(Utility("SvgUtils"), "GetOrLoadCachedSprite", layerType);
+            }
+            else
+            {
+                load = Method(Utility("SvgUtils"), "GetOrLoadCachedSprite", signature) ??
+                    CompatibleMethod(Utility("SvgUtils"), "GetOrLoadCachedSprite", layerType) ??
+                    Method(Utility("TextureUtils"), "GetOrLoadMapSprite", signature) ??
+                    CompatibleMethod(Utility("TextureUtils"), "GetOrLoadMapSprite", layerType);
+            }
+            return load?.Invoke(null, new[] { layer }) as Sprite;
+        }
+
+        private static MethodInfo CompatibleMethod(Type type, string name, Type argumentType)
+        {
+            if (type == null || argumentType == null)
+                return null;
+            foreach (MethodInfo method in type.GetMethods(All))
+            {
+                ParameterInfo[] parameters = method.GetParameters();
+                if (string.Equals(method.Name, name, StringComparison.Ordinal) && parameters.Length == 1 &&
+                    parameters[0].ParameterType.IsAssignableFrom(argumentType))
+                    return method;
+            }
+            return null;
+        }
+
+        internal static object InvokeMarkerFactory(Vector3 position, string name, string description, bool preferShortSignature)
+        {
+            const string factory = "CreateQuestMapMarkerDef";
+            MethodInfo shortMethod = Method(QuestUtils, factory, new[] { typeof(Vector3), typeof(string) });
+            MethodInfo longMethod = Method(QuestUtils, factory, new[] { typeof(Vector3), typeof(string), typeof(string) });
+            if (preferShortSignature && shortMethod != null)
+                return shortMethod.Invoke(null, new object[] { position, name });
+            if (longMethod != null)
+                return longMethod.Invoke(null, new object[] { position, name, description });
+            return shortMethod?.Invoke(null, new object[] { position, name });
+        }
+
+        internal static bool CenterLegacyOrController(object screen, object view, Vector3 map, float targetZoom)
+        {
             MethodInfo shift = Method(view.GetType(), "ShiftMapToCoordinate");
             if (shift != null)
             {
@@ -182,23 +279,26 @@ namespace ObjectsPreview.Integrations
                 shift.Invoke(view, new object[] { new Vector2(map.x, map.y), 0.25f, false });
                 return true;
             }
+            return CenterWithController(screen, view, map, targetZoom);
+        }
 
+        internal static bool CenterWithController(object screen, object view, Vector3 map, float targetZoom)
+        {
             // 1.4 owns position and floor on the controller. Center expects world
             // coordinates and may reset zoom, so restore the closer zoom afterwards.
             object controller = ReadField(screen, "_mainController");
-            MethodInfo center = Method(controller?.GetType(), "Center");
+            MethodInfo center = Method(controller?.GetType(), "Center", new[] { typeof(Vector3), typeof(bool) });
             if (center == null || !ReferenceEquals(Read(screen, "MapView"), view)) return false;
             object viewport = ReadField(controller, "_viewport");
-            // Controller.NormalizedZoom may expose a pending config value before Open.
             float previous = Read(viewport, "NormalizedZoom") is float zoom ? zoom : 0f;
             if (Read(view, "SelectedLevel") is int floor)
-                Method(controller.GetType(), "ChangeLevel")?.Invoke(controller, new object[] { floor });
+                Method(controller.GetType(), "ChangeLevel", new[] { typeof(int) })?.Invoke(controller, new object[] { floor });
             center.Invoke(controller, new object[] { new Vector3(map.x, map.z, map.y), false });
             if (viewport != null && Read(viewport, "NormalizedZoom") is float current)
             {
                 float desired = Math.Max(previous, targetZoom);
                 if (current < desired)
-                    Method(viewport.GetType(), "SetNormalizedZoom")?.Invoke(viewport, new object[] { desired });
+                    Method(viewport.GetType(), "SetNormalizedZoom", new[] { typeof(float) })?.Invoke(viewport, new object[] { desired });
             }
             return true;
         }

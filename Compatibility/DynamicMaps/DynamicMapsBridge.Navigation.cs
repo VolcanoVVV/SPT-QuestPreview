@@ -16,6 +16,7 @@ using EFT.Trading;
 using EFT.UI;
 using EFT.UI.Screens;
 using ObjectsPreview.Conditions;
+using ObjectsPreview.UI;
 using UnityEngine;
 
 namespace ObjectsPreview.Integrations
@@ -331,6 +332,28 @@ namespace ObjectsPreview.Integrations
             }
         }
 
+        internal static void RefreshLanguage()
+        {
+            try
+            {
+                if (_returnButtonObject != null)
+                    SetReturnLabel(_returnButtonObject.GetComponent<DefaultUIButton>());
+                if (_areaCycleButtonObject != null && _activeAreaOverlaySession != null)
+                    SetCycleLabel(_areaCycleButtonObject.GetComponent<DefaultUIButton>());
+            }
+            catch (Exception ex)
+            {
+                ObjectsPreviewPlugin.LogDebug("Map label refresh: " + ex.Message);
+            }
+        }
+
+        private static void SetReturnLabel(DefaultUIButton button)
+        {
+            if (button == null) return;
+            button.SetRawText(UiText.BackToQuest, button.HeaderSize > 0 ? button.HeaderSize : 24);
+            button.SetTooltips(UiText.ReturnHint, string.Empty);
+        }
+
         private static void EnsureReturnButton()
         {
             if (_returnDestination == ReturnDestination.None || _returnButtonObject != null)
@@ -362,12 +385,11 @@ namespace ObjectsPreview.Integrations
                 }
 
                 button.OnClick.RemoveAllListeners();
-                button.SetRawText("返回任务", source.HeaderSize > 0 ? source.HeaderSize : 24);
-                button.SetTooltips("返回刚才查看的任务", string.Empty);
+                SetReturnLabel(button);
                 button.OnClick.AddListener(ReturnToCapturedQuest);
 
-                RectTransform sourceRect = source.transform as RectTransform;
-                RectTransform returnRect = clone.transform as RectTransform;
+                RectTransform sourceRect = source.GetComponent<RectTransform>();
+                RectTransform returnRect = clone.GetComponent<RectTransform>();
                 if (sourceRect != null && returnRect != null)
                 {
                     float offset = Mathf.Max(150f, sourceRect.rect.width + 24f);
@@ -409,8 +431,7 @@ namespace ObjectsPreview.Integrations
                     return;
                 }
                 button.OnClick.RemoveAllListeners();
-                button.SetRawText("返回任务", source.HeaderSize > 0 ? source.HeaderSize : 24);
-                button.SetTooltips("返回刚才查看的任务", string.Empty);
+                SetReturnLabel(button);
                 button.OnClick.AddListener(ReturnToCapturedQuest);
 
                 RectTransform sourceRect = source.transform as RectTransform;
@@ -623,6 +644,19 @@ namespace ObjectsPreview.Integrations
 
         private static bool TryRestorePlayerQuest(Quest quest)
         {
+#if IL2CPP
+            if (quest is MainQuest story)
+            {
+                var screen = FindActiveInventoryScreen();
+                var tasksScreen = screen != null ? screen._tasksScreen : null;
+                if (tasksScreen == null || !tasksScreen.gameObject.activeInHierarchy) return false;
+                var tab = tasksScreen._mainQuestView;
+                if (tab == null) return true;
+                if (!tab.gameObject.activeSelf) tasksScreen.ShowMainQuests(true);
+                if (story.Chapter != null && tab._selectedChapter != story.Chapter) tab.SelectChapter(story.Chapter);
+                return true;
+            }
+#endif
             NotesTask[] tasks = Resources.FindObjectsOfTypeAll<NotesTask>();
             var questField = DynamicMapsApi.NativeMember(typeof(NotesTask), "_quest");
             for (int i = 0; i < tasks.Length; i++)
@@ -780,7 +814,7 @@ namespace ObjectsPreview.Integrations
                     continue;
                 }
 
-                MethodInfo changeMap = DynamicMapsApi.Method(mapScreen.GetType(), "ChangeMap");
+                MethodInfo changeMap = DynamicMapsApi.Method(mapScreen.GetType(), "ChangeMap", new[] { mapDef.GetType() });
                 changeMap?.Invoke(mapScreen, new[] { mapDef });
                 return changeMap != null;
             }
@@ -807,7 +841,7 @@ namespace ObjectsPreview.Integrations
                 string mapName = value as string;
                 for (int i = 0; i < mapInternalNames.Count; i++)
                 {
-                    if (string.Equals(mapName, mapInternalNames[i], StringComparison.OrdinalIgnoreCase))
+                    if (MapNameCatalog.Equivalent(mapName, mapInternalNames[i]))
                     {
                         return true;
                     }
@@ -817,12 +851,16 @@ namespace ObjectsPreview.Integrations
             return false;
         }
 
-        private sealed class MapReturnButtonLifetime : MonoBehaviour
+        private sealed class MapReturnButtonLifetime : MonoBehaviour, IRuntimeComponentTick
         {
 #if IL2CPP
             public MapReturnButtonLifetime(System.IntPtr pointer) : base(pointer) { }
 #endif
-            private void Update()
+            private void OnEnable() => RuntimeComponentScheduler.Register(this);
+
+            private void OnDisable() => RuntimeComponentScheduler.Unregister(this);
+
+            public void TickRuntimeComponent()
             {
                 if (!IsReturnButtonValid(gameObject))
                 {
@@ -836,7 +874,7 @@ namespace ObjectsPreview.Integrations
             }
         }
 
-        private sealed class ExternalReturnButtonLifetime : MonoBehaviour
+        private sealed class ExternalReturnButtonLifetime : MonoBehaviour, IRuntimeComponentTick
         {
 #if IL2CPP
             public ExternalReturnButtonLifetime(System.IntPtr pointer) : base(pointer) { }
@@ -848,7 +886,11 @@ namespace ObjectsPreview.Integrations
                 _destinationRoot = destinationRoot;
             }
 
-            private void Update()
+            private void OnEnable() => RuntimeComponentScheduler.Register(this);
+
+            private void OnDisable() => RuntimeComponentScheduler.Unregister(this);
+
+            public void TickRuntimeComponent()
             {
                 if (_destinationRoot == null || !_destinationRoot.activeInHierarchy ||
                     _returnDestination == ReturnDestination.None)

@@ -1,6 +1,6 @@
 # 服务端伴随组件与第三方区域接入
 
-`Volcano-ObjectsPreview.Server.dll` 是 SPT 4.1 / .NET 10 的可选只读组件。它不替代客户端，只提供 `/objects-preview/metadata`，让客户端取得所有服务端 Mod 处理后的最终任务地图、区域 ID 和可用几何。
+`Volcano-ObjectsPreview.Server.dll` 是 SPT 5.0 / .NET 10 的可选只读组件。它不替代客户端，只提供 `/objects-preview/metadata`，让客户端取得所有服务端 Mod 处理后的最终任务地图、区域 ID 和可用几何。
 
 ## 安装与响应
 
@@ -10,7 +10,7 @@
 SPT_Runtime/user/mods/Volcano-ObjectsPreview/Volcano-ObjectsPreview.Server.dll
 ```
 
-组件 GUID 为 `com.volcano.objectspreview`，名称为 `Volcano-ObjectsPreview`，兼容范围为 `~4.1.0`。WTT 不是强依赖。
+组件 GUID 为 `com.volcano.objectpreview-server`，名称为 `Volcano-ObjectsPreview`，兼容范围为 `>=5.0.0-0 <5.1.0-0`。WTT 不是强依赖。
 
 当前 schema 1 响应包含：
 

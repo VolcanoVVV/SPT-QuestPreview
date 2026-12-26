@@ -25,6 +25,7 @@ namespace ObjectsPreview.Conditions
             if (condition is ConditionZone zone && zone.zoneIds != null)
                 foreach (string id in zone.zoneIds) Add(id, zones);
 #endif
+            if (condition is ConditionLaunchFlare flare) Add(flare.zoneID, zones);
             if (condition is ConditionInZone area && area.zoneIds != null)
                 foreach (string id in area.zoneIds) Add(id, zones);
             foreach (Condition child in ConditionTemplateRegistry.DirectChildren(condition))

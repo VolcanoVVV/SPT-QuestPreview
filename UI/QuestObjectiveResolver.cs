@@ -28,8 +28,8 @@ namespace ObjectsPreview.UI
             var state = new QuestObjectiveState
             {
                 QuestName = preview != null ? preview.TargetQuestId : string.Empty,
-                TraderName = "未知",
-                CurrentStatus = "未载入"
+                TraderName = UiText.Unknown,
+                CurrentStatus = UiText.NotLoaded
             };
             if (preview == null || string.IsNullOrEmpty(preview.TargetQuestId))
             {
@@ -115,7 +115,7 @@ namespace ObjectsPreview.UI
         {
             if (preview == null || preview.RequiredStatuses.Count == 0)
             {
-                return "任意状态";
+                return UiText.AnyStatus;
             }
             return string.Join(
                 " / ",
@@ -135,7 +135,7 @@ namespace ObjectsPreview.UI
             bool onlyStarted = preview.RequiredStatuses.All(status =>
                 string.Equals(status, "Started", StringComparison.OrdinalIgnoreCase));
             return onlyStarted
-                ? "保持要求：关联任务必须维持“进行中”；一旦完成或失败，本目标将不再符合。"
+                ? UiText.Maintain
                 : string.Empty;
         }
 
@@ -155,17 +155,17 @@ namespace ObjectsPreview.UI
         {
             switch (status)
             {
-                case "Locked": return "未解锁";
-                case "AvailableForStart": return "可接取";
-                case "Started": return "进行中";
-                case "AvailableForFinish": return "可提交";
-                case "Success": return "已完成";
-                case "Fail": return "已失败";
-                case "FailRestartable": return "失败（可重试）";
-                case "MarkedAsFailed": return "已标记失败";
-                case "Expired": return "已过期";
-                case "AvailableAfter": return "等待解锁";
-                default: return string.IsNullOrEmpty(status) ? "未知" : status;
+                case "Locked": return UiText.Locked;
+                case "AvailableForStart": return UiText.Available;
+                case "Started": return UiText.Started;
+                case "AvailableForFinish": return UiText.ReadyToFinish;
+                case "Success": return UiText.Completed;
+                case "Fail": return UiText.Failed;
+                case "FailRestartable": return UiText.Restartable;
+                case "MarkedAsFailed": return UiText.MarkedFailed;
+                case "Expired": return UiText.Expired;
+                case "AvailableAfter": return UiText.Pending;
+                default: return string.IsNullOrEmpty(status) ? UiText.Unknown : status;
             }
         }
 

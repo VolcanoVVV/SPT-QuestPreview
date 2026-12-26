@@ -23,6 +23,13 @@ namespace ObjectsPreview.Integrations
     internal sealed class DynamicMapPreviewLayer
     {
         internal Sprite Sprite;
+        internal MethodInfo LayerFactory;
+        internal object Definition;
+        internal DynamicMapPreviewLayer GroundFloor;
+        internal IDictionary Levels;
+        internal int GroundIndex;
+        internal int DisplayLevel;
+        internal bool CanRender => Sprite != null || (LayerFactory != null && Definition != null);
         internal Vector2 ImageMin;
         internal Vector2 ImageMax;
         internal float CoordinateRotation;
@@ -137,18 +144,9 @@ namespace ObjectsPreview.Integrations
                             condition != null ? condition.FormattedDescription : string.Empty
                         }) as IEnumerable
                     : null;
-                if (values == null)
-                {
-                    return false;
-                }
-
-                foreach (object value in values)
-                {
-                    if (value is Vector3)
-                    {
-                        return true;
-                    }
-                }
+                if (values != null)
+                    foreach (object value in values)
+                        if (value is Vector3) return true;
             }
             catch (Exception ex)
             {
@@ -156,13 +154,19 @@ namespace ObjectsPreview.Integrations
                     "Unable to probe live coordinates for the map-entry button: " +
                     ex.Message);
             }
-            return false;
+            if (!IsPickup(condition)) return false;
+            var found = new List<ResolvedPosition>();
+            AddLivePickupPositions(condition, found);
+            return found.Count > 0;
         }
 
         internal static void RefreshAvailability()
         {
+            if (_glowTexture != null) UnityEngine.Object.Destroy(_glowTexture);
+            _glowTexture = null;
             DynamicMapsApi.Reset();
-            ObjectsPreviewPlugin.LogDebug("Dynamic Maps availability: " + IsAvailable);
+            ObjectsPreviewPlugin.LogDebug(
+                "Dynamic Maps availability: " + IsAvailable + "; adapter=" + DynamicMapsApi.AdapterId);
         }
 
         internal static void Shutdown()
@@ -239,7 +243,7 @@ namespace ObjectsPreview.Integrations
             message = string.Empty;
             if (areas == null || areas.Count == 0)
             {
-                message = "没有可显示的区域数据。";
+                message = UiText.NoAreas;
                 return false;
             }
             // Opening the map closes the quest view and clears its owned lists.
@@ -288,7 +292,7 @@ namespace ObjectsPreview.Integrations
             message = string.Empty;
             if (!IsAvailable)
             {
-                message = "未检测到 Dynamic Maps。";
+                message = UiText.MapsMissing;
                 return false;
             }
 
@@ -314,7 +318,7 @@ namespace ObjectsPreview.Integrations
 
                 if (GetMapScreen() == null)
                 {
-                    message = "Dynamic Maps 地图界面尚未初始化；请先打开一次地图。";
+                    message = UiText.MapsNotReady;
                     return false;
                 }
 
@@ -382,7 +386,7 @@ namespace ObjectsPreview.Integrations
 
                 if (ObjectsPreviewPlugin.Instance == null)
                 {
-                    message = "插件协程宿主不可用，无法完成地图定位。";
+                    message = UiText.MapHostUnavailable;
                     return false;
                 }
 
@@ -402,14 +406,14 @@ namespace ObjectsPreview.Integrations
                     needInventoryScreenRequest));
 
                 message = hasExactPositions
-                    ? "正在切换到地图页并定位目标……"
-                    : "正在打开任务所属地图；" + positionMessage;
+                    ? UiText.Locating
+                    : UiText.OpeningMap + positionMessage;
                 return true;
             }
             catch (Exception ex)
             {
                 ObjectsPreviewPlugin.LogWarning("Dynamic Maps focus failed: " + ex);
-                message = "地图定位失败，详细原因已写入日志。";
+                message = UiText.MapError;
                 return false;
             }
         }
@@ -580,11 +584,11 @@ namespace ObjectsPreview.Integrations
 
                 // Select the matching floor before adding markers and the area overlay.
                 // Dynamic Maps uses Vector3.z as height in its map-coordinate convention.
-                DynamicMapsApi.Method(mapView.GetType(), "SelectLevelByCoords")?.Invoke(
+                DynamicMapsApi.Method(mapView.GetType(), "SelectLevelByCoords", new[] { typeof(Vector3) })?.Invoke(
                     mapView,
                     new object[] { mapPosition });
 
-                if (selectedPosition.IsStatic)
+                if (selectedPosition.IsStatic || selectedPosition.Pickup)
                 {
                     TryAddTemporaryMarker(mapView, questName, description, mapPosition);
                 }
@@ -601,6 +605,7 @@ namespace ObjectsPreview.Integrations
                     return;
                 }
 
+                StartFocusGlow(mapView, mapPosition, suppliedArea);
                 ObjectsPreviewPlugin.LogDebug(string.Format(
                     "Focused Dynamic Maps candidate={0}/{1}, mapPosition={2}, coordinate={3}, condition={4}",
                     selectedIndex + 1,

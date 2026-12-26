@@ -29,15 +29,20 @@ namespace ObjectsPreview.Conditions
                 return model;
             }
 
+            ConditionGraphSnapshot graph = ConditionGraphSnapshot.Build(condition);
+            foreach (var node in graph.Nodes)
+                if (node is ConditionEquipment equipment) model.Equipment.Add(equipment);
+
             AddMapInternalName(quest, model.MapInternalNames);
             ServerMetadataProvider.AddQuestMaps(model.QuestId, model.MapInternalNames);
             var conditionMaps = new List<string>();
-            AddMapInternalNames(condition, conditionMaps, new HashSet<Condition>());
+            graph.AddMapInternalNames(conditionMaps);
             if (conditionMaps.Count > 0)
             {
                 // A nested Location condition is the exact objective restriction.
                 // Quest-level Location is only a fallback and can be broader (or a
                 // different Factory time variant), so do not mix both scopes.
+                model.HasMapConstraint = true;
                 model.MapInternalNames.Clear();
                 model.MapInternalNames.AddRange(conditionMaps);
             }
@@ -49,7 +54,7 @@ namespace ObjectsPreview.Conditions
                 // Location conditions describe the departure map. The quest location
                 // and the destination mentioned in prose must not widen this scope.
                 model.MapInternalNames.Clear();
-                AddMapInternalNames(condition, model.MapInternalNames, new HashSet<Condition>());
+                    graph.AddMapInternalNames(model.MapInternalNames);
                 if (model.MapInternalNames.Count == 0)
                 {
                     if (TryGetTransitRouteMaps(model.Description, out List<string> source, out _))
@@ -67,7 +72,7 @@ namespace ObjectsPreview.Conditions
                 AddMapInternalNamesFromDescription(model.Description, model.MapInternalNames);
             }
 
-            ConditionHit hitCondition = FindHitCondition(condition, new HashSet<Condition>());
+            ConditionHit hitCondition = graph.First<ConditionHit>();
             if (hitCondition != null)
             {
                 // Some live quest templates carry only one structured location even
@@ -78,8 +83,18 @@ namespace ObjectsPreview.Conditions
                     ? ObjectivePreviewKind.Shot
                     : ObjectivePreviewKind.Kill;
                 model.Combat = BuildCombatPreview(hitCondition, condition);
+                model.Combat.PlayerEquipmentConditions.AddRange(model.Equipment);
+                foreach (Condition node in graph.Nodes)
+                {
+                    if (node is ConditionInZone inZone) AddStrings(inZone.zoneIds, model.Combat.ZoneIds);
+#if IL2CPP
+                    else if (node is ConditionZone zone && zone.zoneIds != null)
+                        foreach (string id in zone.zoneIds) AddUnique(id, model.Combat.ZoneIds);
+#endif
+                }
+                model.Combat.UnderArtilleryFire = graph.Contains<ConditionUnderArtilleryFire>();
                 model.DescriptionMentionsUnstructuredArea =
-                    model.Combat.ZoneIds.Count == 0 &&
+                    !model.Combat.HasArea &&
                     DescriptionMentionsSpecificArea(model.Description);
                 return model;
             }
@@ -91,9 +106,7 @@ namespace ObjectsPreview.Conditions
                 return model;
             }
 
-            if (ContainsCondition<ConditionUnderArtilleryFire>(
-                condition,
-                new HashSet<Condition>()))
+            if (graph.Contains<ConditionUnderArtilleryFire>())
             {
                 model.Kind = ObjectivePreviewKind.Special;
                 model.Special = new SpecialObjectivePreview
@@ -123,6 +136,9 @@ namespace ObjectsPreview.Conditions
             {
                 AddTargets(condition, model.ItemTemplateIds);
                 model.Kind = ObjectivePreviewKind.WeaponAssembly;
+                if (weaponAssembly.containsItems != null)
+                    foreach (var id in weaponAssembly.containsItems)
+                        if (!string.IsNullOrWhiteSpace(id)) model.AssemblyParts.Add(id);
                 WeaponBuildRecommendationProvider.TryGet(
                     model.QuestId,
                     model.ConditionId,
@@ -173,19 +189,27 @@ namespace ObjectsPreview.Conditions
                 return model;
             }
 
-            if (IsItemCondition(condition))
+            // A custom trader can put a native item requirement under a counter
+            // together with map/time constraints. Never merge independent item goals.
+            Condition itemGoal = IsItemCondition(condition) ? condition : SingleItemGoal(graph);
+            if (itemGoal != null)
             {
-                AddTargets(condition, model.ItemTemplateIds);
+                AddTargets(itemGoal, model.ItemTemplateIds);
                 if (model.ItemTemplateIds.Count > 0)
                 {
                     model.Kind = ObjectivePreviewKind.Item;
-                    var itemCondition = condition as ConditionItem;
+                    if (itemGoal != condition)
+                    {
+                        model.NestedItem = itemGoal;
+                        model.RequiredCount = Math.Max(1, (int)Math.Ceiling(itemGoal.value));
+                    }
+                    var itemCondition = itemGoal as ConditionItem;
                     model.FoundInRaid = itemCondition != null && itemCondition.onlyFoundInRaid;
                     return model;
                 }
             }
 
-            if (ContainsMapCondition(condition, new HashSet<Condition>()))
+            if (graph.ContainsMapCondition())
             {
                 model.Kind = ObjectivePreviewKind.Map;
                 List<string> zones = SpatialObjectiveResolver.GetZoneIds(condition);
@@ -732,11 +756,6 @@ namespace ObjectsPreview.Conditions
 #endif
             AddStringGroups(RuntimeApi.Groups(hit.weaponModsInclusive), combat.WeaponModsInclusive);
             AddStringGroups(RuntimeApi.Groups(hit.weaponModsExclusive), combat.WeaponModsExclusive);
-            CollectCombatZoneIds(root, combat.ZoneIds, new HashSet<Condition>());
-            CollectEquipmentConditions(
-                root,
-                combat.PlayerEquipmentConditions,
-                new HashSet<Condition>());
             return combat;
         }
 
@@ -819,60 +838,6 @@ namespace ObjectsPreview.Conditions
             };
         }
 
-        private static void CollectEquipmentConditions(
-            Condition condition,
-            List<ConditionEquipment> destination,
-            HashSet<Condition> visited)
-        {
-            if (condition == null || !visited.Add(condition))
-            {
-                return;
-            }
-
-            ConditionEquipment equipment = condition as ConditionEquipment;
-            if (equipment != null && !destination.Contains(equipment))
-            {
-                destination.Add(equipment);
-            }
-
-            ConditionCounterCreator creator = condition as ConditionCounterCreator;
-            if (creator != null && creator.Conditions != null)
-            {
-                foreach (Condition child in creator.Conditions)
-                {
-                    CollectEquipmentConditions(child, destination, visited);
-                }
-            }
-
-        }
-
-        private static void CollectCombatZoneIds(
-            Condition condition,
-            List<string> destination,
-            HashSet<Condition> visited)
-        {
-            if (condition == null || !visited.Add(condition))
-            {
-                return;
-            }
-
-            var inZone = condition as ConditionInZone;
-            if (inZone != null)
-            {
-                AddStrings(inZone.zoneIds, destination);
-            }
-
-            var creator = condition as ConditionCounterCreator;
-            if (creator != null && creator.Conditions != null)
-            {
-                foreach (Condition child in creator.Conditions)
-                {
-                    CollectCombatZoneIds(child, destination, visited);
-                }
-            }
-
-        }
-
         private static void AddStrings(string[] source, List<string> destination)
         {
             if (source == null)
@@ -929,10 +894,28 @@ namespace ObjectsPreview.Conditions
             AddStrings(values, destination);
         }
 
+        private static Condition SingleItemGoal(ConditionGraphSnapshot graph)
+        {
+            Condition result = null;
+            foreach (var node in graph.Nodes)
+            {
+                if (node is ConditionCounterCreator) continue;
+                if (IsItemCondition(node))
+                {
+                    if (result != null || node is ConditionWeaponAssembly) return null;
+                    result = node;
+                }
+                else if (ConditionTemplateRegistry.TryGet(node, out var descriptor) &&
+                    descriptor.Role == ObjectiveConditionRole.Primary) return null;
+            }
+            return result;
+        }
+
         private static bool IsItemCondition(Condition condition)
         {
             string name = condition.GetType().Name;
-            return condition is ConditionFindItem ||
+            return condition is ConditionItem ||
+                   name == "ConditionExamineItem" ||
                    condition is ConditionHandoverItem ||
                    name == "ConditionCompletableItem" ||
                    name == "ConditionLeaveItemAtLocation" ||

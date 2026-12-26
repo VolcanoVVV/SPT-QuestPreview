@@ -1,6 +1,8 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.Models.Spt.Tables;
@@ -15,19 +17,167 @@ public sealed class ObjectsPreviewMetadataService(
     IServiceProvider serviceProvider,
     JsonUtil jsonUtil)
 {
+    private readonly object _snapshotGate = new();
+    private readonly Dictionary<int, MetadataEnvelope> _history = new();
+    private MetadataEnvelope? _snapshot;
+    private string _snapshotJson = "{}";
+    private string _snapshotFingerprint = string.Empty;
+    private int _revision;
+#if SPT_5_BE
+    private static readonly ZoneSourceRecord[] StoryTriggers = LoadStoryTriggers();
+
+    private static ZoneSourceRecord[] LoadStoryTriggers()
+    {
+        using var stream = typeof(ObjectsPreviewMetadataService).Assembly.GetManifestResourceStream("StoryTriggers.json");
+        return stream == null ? [] : JsonSerializer.Deserialize<ZoneSourceRecord[]>(stream) ?? [];
+    }
+#endif
+    private readonly QuestItemLocations _locations = new();
+
     internal string BuildJson()
     {
-        MetadataEnvelope envelope = BuildEnvelope();
-        return jsonUtil.Serialize(envelope) ?? "{}";
+        lock (_snapshotGate)
+        {
+            EnsureSnapshotLocked();
+            return _snapshotJson;
+        }
     }
+
+    internal string BuildIncrementalJson(MetadataSyncRequest? request)
+    {
+        lock (_snapshotGate)
+        {
+            EnsureSnapshotLocked();
+            MetadataEnvelope current = _snapshot!;
+            int knownRevision = request?.KnownRevision ?? 0;
+            if (knownRevision <= 0 || !_history.TryGetValue(knownRevision, out MetadataEnvelope? previous))
+            {
+                return _snapshotJson;
+            }
+
+            // A server restart may reuse a revision for a different set of mods.
+            if (!string.IsNullOrEmpty(request?.KnownEtag) &&
+                !string.Equals(previous.Etag, request.KnownEtag, StringComparison.Ordinal))
+                return _snapshotJson;
+
+            if (knownRevision == current.Revision)
+            {
+                return Serialize(new MetadataEnvelope
+                {
+                    Revision = current.Revision,
+                    Etag = current.Etag,
+                    Full = false,
+                    BaseRevision = knownRevision,
+                    GeneratedUtc = current.GeneratedUtc,
+                    Quests = [],
+                    Zones = [],
+                    LocationZoneIds = current.LocationZoneIds,
+                    Sources = current.Sources
+                });
+            }
+
+            return Serialize(BuildDelta(previous, current));
+        }
+    }
+
+    private void EnsureSnapshotLocked()
+    {
+        MetadataEnvelope draft = BuildEnvelope();
+        string fingerprint = Fingerprint(draft);
+        if (_snapshot != null && string.Equals(fingerprint, _snapshotFingerprint, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        int revision = ++_revision;
+        string etag = "\"" + fingerprint + "\"";
+        MetadataEnvelope snapshot = new()
+        {
+            Revision = revision,
+            Etag = etag,
+            Full = true,
+            GeneratedUtc = DateTime.UtcNow.ToString("O"),
+            Quests = draft.Quests,
+            LocationZoneIds = draft.LocationZoneIds,
+            Zones = draft.Zones,
+            Sources = draft.Sources
+        };
+        _snapshot = snapshot;
+        _snapshotFingerprint = fingerprint;
+        _snapshotJson = Serialize(snapshot);
+        _history[revision] = snapshot;
+        while (_history.Count > 4)
+        {
+            int oldest = _history.Keys.Min();
+            _history.Remove(oldest);
+        }
+    }
+
+    private string Serialize(MetadataEnvelope envelope) => jsonUtil.Serialize(envelope) ?? "{}";
+
+    private static string Fingerprint(MetadataEnvelope envelope)
+    {
+        string canonical = JsonSerializer.Serialize(new
+        {
+            envelope.Quests,
+            envelope.LocationZoneIds,
+            envelope.Zones,
+            envelope.Sources
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    private static MetadataEnvelope BuildDelta(MetadataEnvelope previous, MetadataEnvelope current)
+    {
+        var oldQuests = previous.Quests.ToDictionary(item => item.Id, StringComparer.OrdinalIgnoreCase);
+        var changedQuests = current.Quests.Where(item =>
+            !oldQuests.TryGetValue(item.Id, out QuestMetadata? old) ||
+            !string.Equals(JsonSerializer.Serialize(old), JsonSerializer.Serialize(item), StringComparison.Ordinal))
+            .ToList();
+        var removedQuests = oldQuests.Keys.Except(
+            current.Quests.Select(item => item.Id), StringComparer.OrdinalIgnoreCase).ToList();
+
+        var oldZones = previous.Zones.ToDictionary(ZoneKey, StringComparer.OrdinalIgnoreCase);
+        var changedZones = current.Zones.Where(item =>
+            !oldZones.TryGetValue(ZoneKey(item), out ZoneMetadata? old) ||
+            !string.Equals(JsonSerializer.Serialize(old), JsonSerializer.Serialize(item), StringComparison.Ordinal))
+            .ToList();
+        var removedZones = oldZones.Keys.Except(
+            current.Zones.Select(ZoneKey), StringComparer.OrdinalIgnoreCase).ToList();
+
+        return new MetadataEnvelope
+        {
+            Revision = current.Revision,
+            Etag = current.Etag,
+            Full = false,
+            BaseRevision = previous.Revision,
+            GeneratedUtc = current.GeneratedUtc,
+            Quests = changedQuests,
+            Zones = changedZones,
+            RemovedQuestIds = removedQuests,
+            RemovedZoneKeys = removedZones,
+            LocationZoneIds = current.LocationZoneIds,
+            Sources = current.Sources
+        };
+    }
+
+    private static string ZoneKey(ZoneMetadata zone) => zone.Map + "\0" + zone.Id;
 
     internal MetadataEnvelope BuildEnvelope()
     {
         var envelope = new MetadataEnvelope();
         var objectiveIdsByZone = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var questLinks = new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+        var itemLinks = new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+        var storyItems = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+#if SPT_5_BE
+        var storyZones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+#endif
         foreach (var pair in templateTable.Quests.OrderBy(pair => pair.Key.ToString(), StringComparer.Ordinal))
         {
             var quest = pair.Value;
+            var links = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            var items = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             var finishConditions = quest.Conditions?.AvailableForFinish ?? [];
             foreach (object condition in finishConditions)
             {
@@ -35,8 +185,27 @@ public sealed class ObjectsPreviewMetadataService(
                 CollectZoneObjectiveLinks(
                     condition,
                     rootObjectiveId,
-                    objectiveIdsByZone,
+                    links, items,
                     new HashSet<object>(ReferenceEqualityComparer.Instance));
+            }
+
+            if (items.Count != 0)
+            {
+                itemLinks[pair.Key.ToString()] = items;
+            }
+#if SPT_5_BE
+            if (quest.IsStoryQuest == true)
+            {
+                foreach (var item in items) AddZoneLink(item.Key, item.Value, storyItems);
+                storyZones.UnionWith(links.Keys);
+            }
+#endif
+
+            if (links.Count != 0)
+            {
+                questLinks[pair.Key.ToString()] = links;
+                foreach (var link in links)
+                    AddZoneLink(link.Key, link.Value, objectiveIdsByZone);
             }
 
             envelope.Quests.Add(new QuestMetadata
@@ -49,7 +218,17 @@ public sealed class ObjectsPreviewMetadataService(
 
         envelope.LocationZoneIds.AddRange(objectiveIdsByZone.Keys.OrderBy(id => id, StringComparer.Ordinal));
         var seenZones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (ZoneSourceBatch batch in ZoneMetadataSourceDiscovery.Collect(serviceProvider))
+        var batches = ZoneMetadataSourceDiscovery.Collect(serviceProvider, questLinks, itemLinks);
+#if SPT_5_BE
+        // Explicit providers win over the offline snapshot. Only export active definitions.
+        var story = StoryTriggers.Where(zone => storyZones.Contains(zone.Id)).ToList();
+        if (story.Count != 0)
+            batches.Add(new ZoneSourceBatch { Name = "SPT:story-triggers", Zones = story });
+#endif
+        var pickups = _locations.Resolve(templateTable, itemLinks, storyItems);
+        if (pickups.Count != 0)
+            batches.Add(new ZoneSourceBatch { Name = "SPT:quest-items", Zones = pickups });
+        foreach (ZoneSourceBatch batch in batches)
         {
             int accepted = 0;
             foreach (ZoneSourceRecord zone in batch.Zones)
@@ -78,9 +257,10 @@ public sealed class ObjectsPreviewMetadataService(
                         Rotation = ConvertTransform(group.Rotation),
                         Scale = ConvertTransform(group.Scale)
                     }).ToList(),
-                    ObjectiveIds = objectiveIdsByZone.TryGetValue(id, out HashSet<string>? objectiveIds)
-                        ? objectiveIds.OrderBy(value => value, StringComparer.Ordinal).ToList()
-                        : []
+                    ObjectiveIds = (zone.ObjectiveIds.Count > 0 ? zone.ObjectiveIds.AsEnumerable() :
+                        objectiveIdsByZone.TryGetValue(id, out var ids) ? ids : Enumerable.Empty<string>())
+                        .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Order(StringComparer.Ordinal).ToList()
                 });
                 accepted++;
             }
@@ -98,6 +278,7 @@ public sealed class ObjectsPreviewMetadataService(
         object condition,
         string rootObjectiveId,
         Dictionary<string, HashSet<string>> objectiveIdsByZone,
+        Dictionary<string, HashSet<string>> itemLinks,
         HashSet<object> visited)
     {
         if (condition == null || !visited.Add(condition))
@@ -115,9 +296,13 @@ public sealed class ObjectsPreviewMetadataService(
         AddZoneValues(ReadMember(condition, "Zones"), objectiveIds, objectiveIdsByZone);
 
         string conditionType = ReadString(condition, "ConditionType");
+        if (conditionType is "FindItem" or "HandoverItem" or "HasItem" or "CompletableItem")
+            AddZoneValues(ReadMember(condition, "Target"), objectiveIds, itemLinks);
+
         if (string.Equals(conditionType, "VisitPlace", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(conditionType, "LocationTrigger", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(conditionType, "SearchAndDestroy", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(conditionType, "LaunchFlare", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(conditionType, "InZone", StringComparison.OrdinalIgnoreCase))
         {
             AddZoneValues(ReadMember(condition, "Target"), objectiveIds, objectiveIdsByZone);
@@ -141,17 +326,17 @@ public sealed class ObjectsPreviewMetadataService(
         CollectConditionChildren(
             counter == null ? null : ReadMember(counter, "Conditions"),
             rootObjectiveId,
-            objectiveIdsByZone,
+            objectiveIdsByZone, itemLinks,
             visited);
         CollectConditionChildren(
             ReadMember(condition, "Conditions"),
             rootObjectiveId,
-            objectiveIdsByZone,
+            objectiveIdsByZone, itemLinks,
             visited);
         CollectConditionChildren(
             ReadMember(condition, "ChildConditions"),
             rootObjectiveId,
-            objectiveIdsByZone,
+            objectiveIdsByZone, itemLinks,
             visited);
     }
 
@@ -159,6 +344,7 @@ public sealed class ObjectsPreviewMetadataService(
         object? value,
         string rootObjectiveId,
         Dictionary<string, HashSet<string>> objectiveIdsByZone,
+        Dictionary<string, HashSet<string>> itemLinks,
         HashSet<object> visited)
     {
         if (value is not IEnumerable values || value is string)
@@ -170,7 +356,7 @@ public sealed class ObjectsPreviewMetadataService(
         {
             if (child != null)
             {
-                CollectZoneObjectiveLinks(child, rootObjectiveId, objectiveIdsByZone, visited);
+                CollectZoneObjectiveLinks(child, rootObjectiveId, objectiveIdsByZone, itemLinks, visited);
             }
         }
     }
@@ -287,7 +473,7 @@ public sealed class ObjectsPreviewMetadataService(
         };
     }
 
-    private static string CanonicalMap(string? location)
+    internal static string CanonicalMap(string? location)
     {
         return (location ?? string.Empty).Trim().ToLowerInvariant() switch
         {
@@ -301,8 +487,8 @@ public sealed class ObjectsPreviewMetadataService(
             "5714dbc024597771384a510d" or "interchange" => "Interchange",
             "5714dc692459777137212e12" or "streets" or "tarkovstreets" => "TarkovStreets",
             "5b0fc42d86f7744a585f9105" or "lab" or "laboratory" => "laboratory",
-            "653e6760052c01c1c805532f" or "ground-zero" or "sandbox" => "Sandbox",
-            "sandbox_high" => "Sandbox_high",
+            "653e6760052c01c1c805532f" or "ground-zero" or "sandbox" or
+            "sandbox_start" or "sandbox_high" or "ground zero (tarkovdev)" => "Sandbox",
             "6733700029c367a3d40b02af" or "labyrinth" => "Labyrinth",
             _ => location?.Trim() ?? string.Empty
         };

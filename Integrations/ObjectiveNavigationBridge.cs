@@ -27,12 +27,12 @@ namespace ObjectsPreview.Integrations
             message = string.Empty;
             if (string.IsNullOrEmpty(traderId) || ObjectsPreviewPlugin.Instance == null)
             {
-                message = "没有可跳转的商人信息。";
+                message = UiText.NoTrader;
                 return false;
             }
             DynamicMapsBridge.CaptureReturnDestination(sourceQuest);
             ObjectsPreviewPlugin.Instance.StartCoroutine(OpenTraderCoroutine(traderId));
-            message = "正在打开商人交易界面……";
+            message = UiText.OpenTrader;
             return true;
         }
 
@@ -44,12 +44,12 @@ namespace ObjectsPreview.Integrations
             message = string.Empty;
             if (ObjectsPreviewPlugin.Instance == null)
             {
-                message = "插件协程宿主不可用。";
+                message = UiText.NavigationUnavailable;
                 return false;
             }
             DynamicMapsBridge.CaptureReturnDestination(sourceQuest);
             ObjectsPreviewPlugin.Instance.StartCoroutine(OpenHideoutCoroutine(areaType));
-            message = "正在打开藏身处设施……";
+            message = UiText.OpenStation;
             return true;
         }
 

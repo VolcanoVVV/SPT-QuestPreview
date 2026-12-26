@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
 using EFT.Hideout;
@@ -183,7 +184,21 @@ namespace ObjectsPreview.UI
             LoadTraderIcon(traderId, _generation);
         }
 
-        private static async void LoadTraderIcon(string traderId, int generation)
+        private static void LoadTraderIcon(string traderId, int generation)
+        {
+            RuntimeTaskPump.Start(
+                LoadTraderIconAsync(traderId),
+                (sprite, error) =>
+                {
+                    if (error != null)
+                    {
+                        ObjectsPreviewPlugin.LogDebug("Unable to load trader avatar: " + error.Message);
+                    }
+                    CompleteTraderIconRequest(traderId, sprite, generation);
+                });
+        }
+
+        private static async Task<Sprite> LoadTraderIconAsync(string traderId)
         {
             Sprite sprite = null;
             try
@@ -200,7 +215,7 @@ namespace ObjectsPreview.UI
             {
                 ObjectsPreviewPlugin.LogDebug("Unable to load trader avatar: " + ex.Message);
             }
-            CompleteTraderIconRequest(traderId, sprite, generation);
+            return sprite;
         }
 
         private static void CompleteTraderIconRequest(string traderId, Sprite sprite, int generation)

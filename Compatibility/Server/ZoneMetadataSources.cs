@@ -55,6 +55,8 @@ public sealed class ZoneSourceRecord
     public ZoneSourceTransform Position { get; init; } = new();
     public ZoneSourceTransform Rotation { get; init; } = new();
     public ZoneSourceTransform Scale { get; init; } = new();
+    // Explicit IDs for event-driven objectives that share a generic target.
+    public List<string> ObjectiveIds { get; init; } = [];
     public List<ZoneSourceBox> Groups { get; init; } = [];
 }
 
@@ -79,7 +81,7 @@ internal sealed class ZoneSourceBatch
     internal required List<ZoneSourceRecord> Zones { get; init; }
 }
 
-internal static class ZoneMetadataSourceDiscovery
+internal static partial class ZoneMetadataSourceDiscovery
 {
     private const long MaximumJsonBytes = 16L * 1024L * 1024L;
 
@@ -91,13 +93,14 @@ internal static class ZoneMetadataSourceDiscovery
         "GetZoneMetadata"
     ];
 
-    internal static List<ZoneSourceBatch> Collect(IServiceProvider services)
+    internal static List<ZoneSourceBatch> Collect(IServiceProvider services, IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> questLinks,
+        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> itemLinks)
     {
         var batches = new List<ZoneSourceBatch>();
         CollectRegisteredSources(services, batches);
         CollectWttInternalSource(services, batches);
         CollectConventionSources(services, batches);
-        CollectJsonFallback(batches);
+        CollectJsonFallback(batches, questLinks, itemLinks);
         return batches;
     }
 
@@ -119,36 +122,6 @@ internal static class ZoneMetadataSourceDiscovery
         }
     }
 
-    private static void CollectWttInternalSource(
-        IServiceProvider services,
-        List<ZoneSourceBatch> output)
-    {
-        Type? serviceType = AppDomain.CurrentDomain.GetAssemblies()
-            .Select(assembly => assembly.GetType(
-                "WTTServerCommonLib.Services.WTTCustomQuestZoneService",
-                false))
-            .FirstOrDefault(type => type != null);
-        if (serviceType == null)
-        {
-            return;
-        }
-
-        try
-        {
-            object? service = services.GetService(serviceType);
-            MethodInfo? getZones = serviceType.GetMethod(
-                "GetZones",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (service != null && getZones?.Invoke(service, null) is IEnumerable zones)
-            {
-                AddObjectBatch(output, "provider:WTT", zones);
-            }
-        }
-        catch
-        {
-            // WTT is an optional source.
-        }
-    }
 
     private static void CollectConventionSources(
         IServiceProvider services,
@@ -224,7 +197,8 @@ internal static class ZoneMetadataSourceDiscovery
         }
     }
 
-    private static void CollectJsonFallback(List<ZoneSourceBatch> output)
+    private static void CollectJsonFallback(List<ZoneSourceBatch> output, IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> questLinks,
+        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> itemLinks)
     {
         string? modsDirectory = FindModsDirectory();
         if (modsDirectory == null)
@@ -233,7 +207,8 @@ internal static class ZoneMetadataSourceDiscovery
         }
 
         var zones = new List<ZoneSourceRecord>();
-        foreach (string file in EnumerateJsonFiles(modsDirectory))
+        var visit = new VisitPackReader(questLinks);
+        foreach (string file in EnumerateJsonFiles(modsDirectory).Order(StringComparer.Ordinal))
         {
             try
             {
@@ -243,11 +218,13 @@ internal static class ZoneMetadataSourceDiscovery
                     continue;
                 }
 
+                if (visit.TryRead(Path.GetRelativePath(modsDirectory, file), file)) continue;
                 string json = File.ReadAllText(file);
-                if (json.IndexOf("zoneId", StringComparison.OrdinalIgnoreCase) < 0 ||
-                    json.IndexOf("position", StringComparison.OrdinalIgnoreCase) < 0 ||
-                    (json.IndexOf("zoneLocation", StringComparison.OrdinalIgnoreCase) < 0 &&
-                     json.IndexOf("\"map\"", StringComparison.OrdinalIgnoreCase) < 0))
+                bool scoped = IsQuestZoneFile(file);
+                if ((!scoped && json.IndexOf("zoneId", StringComparison.OrdinalIgnoreCase) < 0 &&
+                     json.IndexOf("zoneLocation", StringComparison.OrdinalIgnoreCase) < 0) ||
+                    (json.IndexOf("position", StringComparison.OrdinalIgnoreCase) < 0 &&
+                     (!scoped || json.IndexOf("center", StringComparison.OrdinalIgnoreCase) < 0)))
                 {
                     continue;
                 }
@@ -257,7 +234,8 @@ internal static class ZoneMetadataSourceDiscovery
                     AllowTrailingCommas = true,
                     CommentHandling = JsonCommentHandling.Skip
                 });
-                CollectJsonZones(document.RootElement, zones);
+                if (scoped) CollectFrameworkZones(document.RootElement, zones, null);
+                else CollectJsonZones(document.RootElement, zones);
             }
             catch
             {
@@ -265,7 +243,48 @@ internal static class ZoneMetadataSourceDiscovery
             }
         }
 
+        AddBatch(output, "provider:VisitAPI", visit.Resolve());
+        AddBatch(output, "provider:VisitAPI:loot", visit.ResolveLoot(itemLinks));
         AddBatch(output, "fallback:structured-json", zones);
+    }
+
+    private static bool IsQuestZoneFile(string path)
+    {
+        string name = Path.GetFileNameWithoutExtension(path).Replace("_", "").Replace("-", "");
+        return name.Equals("questzones", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("customquestzones", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("objectspreviewzones", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Only explicitly named quest-zone files opt in to short aliases and inherited maps.
+    // An arbitrary mod's ID + coordinates may be loot, a spawn or an unrelated marker.
+    private static void CollectFrameworkZones(JsonElement node, List<ZoneSourceRecord> output, string? inheritedMap)
+    {
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in node.EnumerateArray()) CollectFrameworkZones(item, output, inheritedMap);
+            return;
+        }
+        if (node.ValueKind != JsonValueKind.Object) return;
+        string map = GetJsonString(node, ["zoneLocation", "map", "location", "mapId"]);
+        if (string.IsNullOrWhiteSpace(map)) map = inheritedMap ?? "";
+        string id = GetJsonString(node, ["zoneId", "id", "triggerId"]);
+        if (id.Length > 0 && map.Length > 0 &&
+            TryGetJsonProperty(node, ["position", "center"], out var position) &&
+            position.ValueKind == JsonValueKind.Object &&
+            HasJsonCoordinate(position,"x") && HasJsonCoordinate(position,"y") && HasJsonCoordinate(position,"z"))
+        {
+            output.Add(new ZoneSourceRecord
+            {
+                Id = id.Trim(), Map = map.Trim(), Name = GetJsonString(node, ["name","zoneName"]),
+                Type = GetJsonString(node, ["type","zoneType"]), Position = ReadJsonTransform(position),
+                Rotation = ReadJsonTransformProperty(node, ["rotation"]),
+                Scale = ReadJsonTransformProperty(node, ["scale","size"]), Groups = ReadJsonGroups(node)
+            });
+            return;
+        }
+        foreach (var property in node.EnumerateObject())
+            CollectFrameworkZones(property.Value, output, map);
     }
 
     private static void CollectJsonZones(JsonElement element, List<ZoneSourceRecord> output)
@@ -375,8 +394,12 @@ internal static class ZoneMetadataSourceDiscovery
 
     private static bool HasJsonCoordinate(JsonElement element, string name)
     {
-        return TryGetJsonProperty(element, [name], out JsonElement value) &&
-               (value.ValueKind == JsonValueKind.Number || value.ValueKind == JsonValueKind.String);
+        if (!TryGetJsonProperty(element, [name], out var value)) return false;
+        if (value.ValueKind == JsonValueKind.Number)
+            return value.TryGetDouble(out double number) && double.IsFinite(number);
+        return value.ValueKind == JsonValueKind.String &&
+            double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) &&
+            double.IsFinite(parsed);
     }
 
     private static double GetJsonDouble(JsonElement element, string name)
@@ -385,7 +408,7 @@ internal static class ZoneMetadataSourceDiscovery
         {
             return 0d;
         }
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number))
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number) && double.IsFinite(number))
         {
             return number;
         }
@@ -393,7 +416,7 @@ internal static class ZoneMetadataSourceDiscovery
             value.GetString(),
             NumberStyles.Float,
             CultureInfo.InvariantCulture,
-            out number)
+            out number) && double.IsFinite(number)
             ? number
             : 0d;
     }
@@ -625,7 +648,7 @@ internal static class ZoneMetadataSourceDiscovery
         }
     }
 
-    private static string? FindModsDirectory()
+    internal static string? FindModsDirectory()
     {
         foreach (string start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
         {

@@ -14,13 +14,16 @@ namespace ObjectsPreview.UI
             if ((condition.minDurability > 0 || condition.maxDurability > 0) &&
                 (condition.minDurability != 0 || condition.maxDurability != 100))
             {
-                lines.Add(string.Format("耐久 / 剩余资源：{0}%–{1}%（含边界，按原版物品判定）",
+                lines.Add(string.Format(UiText.DurabilityRange,
                     condition.minDurability, condition.maxDurability));
             }
             if (condition.dogtagLevel > 0)
-                lines.Add("狗牌等级：≥ " + condition.dogtagLevel);
+                lines.Add(UiText.Dogtag + condition.dogtagLevel);
+#if IL2CPP
+            if (condition.IncludeEquipment) lines.Add(UiText.IncludeEquipped);
+#endif
             if (hasRecodableItem || condition.isEncoded)
-                lines.Add("可编码物品：须" + (condition.isEncoded ? "已编码" : "未编码"));
+                lines.Add(UiText.MustBe + (condition.isEncoded ? UiText.Encoded : UiText.NotEncoded));
             return lines.Count == 0 ? string.Empty : "\n" + string.Join("\n", lines.ToArray());
         }
     }

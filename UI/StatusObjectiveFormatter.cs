@@ -12,118 +12,30 @@ namespace ObjectsPreview.UI
         private static readonly Dictionary<string, string> StimulatorBuffNames =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        internal static string Build(StatusObjectivePreview status)
+        internal static void Append(StatusObjectivePreview status, TooltipContent doc)
         {
-            return Build(status, false);
-        }
-
-        internal static string Build(
-            StatusObjectivePreview status,
-            bool useStructuredEffectRows)
-        {
-            if (status == null)
+            if (status == null) return;
+            foreach (var r in status.Effects)
             {
-                return string.Empty;
+                if (r == null) continue;
+                foreach (var id in r.Effects)
+                    if (!string.IsNullOrEmpty(id))
+                        doc.Add(40, TooltipGlyph.Health, LocalizeEffect(id), true, id);
+                if (r.BodyParts.Count > 0)
+                    doc.Add(40, TooltipGlyph.Body, UiText.Affected + JoinLocalized(r.BodyParts, LocalizeBodyPart), true);
+                if (IsMeaningful(r.TimeCompareMethod, r.TimeSeconds))
+                    doc.Add(40, TooltipGlyph.Clock, UiText.StatusTime + CompareSymbol(r.TimeCompareMethod) + FormatSeconds(r.TimeSeconds), true);
+                if (IsMeaningful(r.HydrationCompareMethod, r.HydrationValue))
+                    doc.Add(40, TooltipGlyph.Health, UiText.Hydration + CompareSymbol(r.HydrationCompareMethod) + r.HydrationValue, true);
+                if (IsMeaningful(r.EnergyCompareMethod, r.EnergyValue))
+                    doc.Add(40, TooltipGlyph.Health, UiText.Energy + CompareSymbol(r.EnergyCompareMethod) + r.EnergyValue, true);
             }
-
-            var lines = new List<string>();
-            for (int i = 0; i < status.Effects.Count; i++)
-            {
-                StatusEffectRequirement requirement = status.Effects[i];
-                if (requirement == null)
-                {
-                    continue;
-                }
-
-                if (requirement.Effects.Count > 0)
-                {
-                    if (useStructuredEffectRows)
-                    {
-                        for (int effectIndex = 0;
-                            effectIndex < requirement.Effects.Count;
-                            effectIndex++)
-                        {
-                            string effect = requirement.Effects[effectIndex];
-                            if (!string.IsNullOrEmpty(effect))
-                            {
-                                lines.Add(UnifiedObjectiveTooltip.BuildStatusEffectToken(effect));
-                            }
-                        }
-                    }
-                    else
-                    {
-                        lines.Add("自身状态：" + JoinLocalized(requirement.Effects, LocalizeEffect));
-                    }
-                }
-                if (requirement.BodyParts.Count > 0)
-                {
-                    lines.Add("作用部位：" + JoinLocalized(requirement.BodyParts, LocalizeBodyPart));
-                }
-                if (IsMeaningful(requirement.TimeCompareMethod, requirement.TimeSeconds))
-                {
-                    lines.Add(
-                        "状态持续：" +
-                        CompareSymbol(requirement.TimeCompareMethod) +
-                        FormatSeconds(requirement.TimeSeconds));
-                }
-                if (IsMeaningful(requirement.HydrationCompareMethod, requirement.HydrationValue))
-                {
-                    lines.Add(
-                        "水分要求：" +
-                        CompareSymbol(requirement.HydrationCompareMethod) +
-                        requirement.HydrationValue);
-                }
-                if (IsMeaningful(requirement.EnergyCompareMethod, requirement.EnergyValue))
-                {
-                    lines.Add(
-                        "能量要求：" +
-                        CompareSymbol(requirement.EnergyCompareMethod) +
-                        requirement.EnergyValue);
-                }
-            }
-
-            if (status.BuffIds.Count > 0)
-            {
-                if (useStructuredEffectRows)
-                {
-                    for (int buffIndex = 0; buffIndex < status.BuffIds.Count; buffIndex++)
-                    {
-                        string buff = status.BuffIds[buffIndex];
-                        if (!string.IsNullOrEmpty(buff))
-                        {
-                            lines.Add(UnifiedObjectiveTooltip.BuildStatusBuffToken(buff));
-                        }
-                    }
-                }
-                else
-                {
-                    var renderedBuffs = new HashSet<string>(StringComparer.Ordinal);
-                    for (int buffIndex = 0; buffIndex < status.BuffIds.Count; buffIndex++)
-                    {
-                        string displayName = LocalizeBuff(status.BuffIds[buffIndex]);
-                        if (!string.IsNullOrEmpty(displayName) && renderedBuffs.Add(displayName))
-                        {
-                            // Leave a little layout room for the native inline icon.
-                            lines.Add("所需增益：" + displayName + "  ");
-                        }
-                    }
-                }
-            }
-
-            for (int i = 0; i < status.Times.Count; i++)
-            {
-                StatusTimeRequirement time = status.Times[i];
-                if (time == null)
-                {
-                    continue;
-                }
-                string timeText = FormatTimeRequirement(time.CompareMethod, time.Seconds);
-                lines.Add(useStructuredEffectRows
-                    ? UnifiedObjectiveTooltip.BuildStatusTimeToken(timeText)
-                    : timeText);
-            }
-
-            return string.Join("\n", lines.ToArray());
+            foreach (var id in status.BuffIds)
+                if (!string.IsNullOrEmpty(id))
+                    doc.Add(41, TooltipGlyph.Buff, LocalizeBuff(id), true, id);
+            foreach (var time in status.Times)
+                if (time != null)
+                    doc.Add(42, TooltipGlyph.Clock, FormatTimeRequirement(time.CompareMethod, time.Seconds), true);
         }
 
         internal static string CompareSymbol(string method)
@@ -172,16 +84,16 @@ namespace ObjectsPreview.UI
 
         internal static string FormatTimeRequirement(string method, double seconds)
         {
-            return "目标持续：" + CompareSymbol(method) + FormatSeconds(seconds);
+            return UiText.Lasting + CompareSymbol(method) + FormatSeconds(seconds);
         }
 
         private static string FormatSeconds(double seconds)
         {
             if (seconds >= 60d && Math.Abs(seconds % 60d) < 0.001d)
             {
-                return (seconds / 60d).ToString("0.#") + " 分钟";
+                return (seconds / 60d).ToString("0.#") + UiText.Minutes;
             }
-            return seconds.ToString("0.#") + " 秒";
+            return seconds.ToString("0.#") + UiText.Seconds;
         }
 
         private static string JoinLocalized(
@@ -205,15 +117,15 @@ namespace ObjectsPreview.UI
             switch (effect)
             {
                 case "Dehydration":
-                    return "脱水";
+                    return UiText.Dehydration;
                 case "Intoxication":
-                    return "中毒";
+                    return UiText.Poisoning;
                 case "Pain":
-                    return "疼痛";
+                    return UiText.Pain;
                 case "Stimulator":
-                    return "兴奋剂效果";
+                    return UiText.Stimulant;
                 case "Tremor":
-                    return "震颤";
+                    return UiText.Tremor;
                 default:
                     return effect;
             }
@@ -223,17 +135,17 @@ namespace ObjectsPreview.UI
         {
             if (TryResolveStimulatorBuffName(buff, out string localizedName))
             {
-                return localizedName + "效果";
+                return localizedName + UiText.Effect;
             }
 
             switch (buff)
             {
                 case "Buffs_Frostbite":
-                    return "冻伤";
+                    return UiText.Frostbite;
                 case "Buffs_Obdolbos":
-                    return "奥博多博斯兴奋剂增益";
+                    return UiText.Obdolbos;
                 case "Buffs_Obdolbos2":
-                    return "Obdolbos 2 鸡尾酒兴奋剂效果";
+                    return UiText.ObdolbosTwo;
                 default:
                     return buff;
             }
@@ -293,26 +205,26 @@ namespace ObjectsPreview.UI
                 !string.IsNullOrEmpty(localizedName);
         }
 
-        private static string LocalizeBodyPart(string bodyPart)
+        internal static string LocalizeBodyPart(string bodyPart)
         {
             switch (bodyPart)
             {
                 case "Head":
-                    return "头部";
+                    return UiText.Head;
                 case "Chest":
-                    return "胸部";
+                    return UiText.Chest;
                 case "Stomach":
-                    return "腹部";
+                    return UiText.Stomach;
                 case "LeftArm":
-                    return "左臂";
+                    return UiText.LeftArm;
                 case "RightArm":
-                    return "右臂";
+                    return UiText.RightArm;
                 case "LeftLeg":
-                    return "左腿";
+                    return UiText.LeftLeg;
                 case "RightLeg":
-                    return "右腿";
+                    return UiText.RightLeg;
                 case "Common":
-                    return "任意部位";
+                    return UiText.AnyPart;
                 default:
                     return bodyPart;
             }

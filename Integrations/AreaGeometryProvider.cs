@@ -43,6 +43,15 @@ namespace ObjectsPreview.Integrations
         private const string KnownZonesFileName = "combat_area_zones.jsonc";
         private static readonly Dictionary<string, AreaRecord> Records =
             new Dictionary<string, AreaRecord>(StringComparer.OrdinalIgnoreCase);
+        // Remote geometry belongs to the current server snapshot, never the raid cache.
+        private static readonly Dictionary<string, AreaRecord> ServerRecords =
+            new Dictionary<string, AreaRecord>(StringComparer.OrdinalIgnoreCase);
+        private static IEnumerable<AreaRecord> CurrentRecords()
+        {
+            foreach (var entry in ServerRecords) yield return entry.Value;
+            foreach (var entry in Records)
+                if (!ServerRecords.ContainsKey(entry.Key)) yield return entry.Value;
+        }
         private static readonly HashSet<string> KnownZoneIds =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static bool _loaded;
@@ -68,7 +77,7 @@ namespace ObjectsPreview.Integrations
             EnsureLoaded();
             MergeServerZoneGeometry();
             var requested = new HashSet<string>(zoneIds, StringComparer.OrdinalIgnoreCase);
-            foreach (AreaRecord record in Records.Values)
+            foreach (AreaRecord record in CurrentRecords())
                 if (record != null && record.Shapes != null && record.Shapes.Count > 0 &&
                     requested.Contains(record.ZoneId) && !string.IsNullOrEmpty(record.MapInternalName) &&
                     !output.Exists(map => string.Equals(map, record.MapInternalName, StringComparison.OrdinalIgnoreCase)))
@@ -94,7 +103,8 @@ namespace ObjectsPreview.Integrations
                 return;
             }
 
-            if (!ReferenceEquals(world, _pendingCaptureWorld))
+            if (world == null) return;
+            if (world != _pendingCaptureWorld)
             {
                 _pendingCaptureWorld = world;
                 _currentWorldCaptured = false;
@@ -121,6 +131,14 @@ namespace ObjectsPreview.Integrations
             }
         }
 
+        internal static bool TryResolveCombat(Models.CombatObjectivePreview combat, IList<string> maps,
+            out List<ObjectiveAreaPreview> previews)
+        {
+            // Explicit quest boundaries are more specific than a map's shelling schedule.
+            if (TryResolveAll(combat.ZoneIds, maps, out previews)) return true;
+            return combat.UnderArtilleryFire && ArtilleryAreaProvider.TryResolveAll(maps, out previews);
+        }
+
         internal static bool TryResolveAll(
             IList<string> zoneIds,
             IList<string> mapInternalNames,
@@ -134,17 +152,9 @@ namespace ObjectsPreview.Integrations
 
             EnsureLoaded();
             MergeServerZoneGeometry();
-            if (DynamicMapsBridge.IsInRaid)
-            {
-                try
-                {
-                    CaptureLiveGeometry(zoneIds);
-                }
-                catch (Exception ex)
-                {
-                    ObjectsPreviewPlugin.LogWarning("Unable to capture requested area geometry: " + ex.Message);
-                }
-            }
+            // Hover and click share the raid snapshot. Never scan all Unity
+            // objects inside a UI event, especially while leaving a raid.
+            RegisterZones(zoneIds);
 
             previews = BuildResolvedPreviews(zoneIds, mapInternalNames);
             return previews.Count > 0;
@@ -164,7 +174,7 @@ namespace ObjectsPreview.Integrations
                     continue;
                 }
                 var zoneByMap = new Dictionary<string, ObjectiveAreaPreview>(StringComparer.OrdinalIgnoreCase);
-                foreach (AreaRecord record in Records.Values)
+                foreach (AreaRecord record in CurrentRecords())
                 {
                     if (record != null && !string.IsNullOrEmpty(record.MapInternalName) &&
                         string.Equals(record.ZoneId, zoneIds[i], StringComparison.OrdinalIgnoreCase) &&
@@ -225,12 +235,12 @@ namespace ObjectsPreview.Integrations
                     }
                 }
                 preview.MapCenter /= map.Value.Count;
-                preview.DisplaySource = string.Format("精确 {0} 区域 · 近似 {1} 区域",
+                preview.DisplaySource = string.Format(UiText.AreaCounts,
                     exactZones, preview.ZoneCount - exactZones);
                 if (missingZones > 0)
                 {
                     preview.IsExact = false;
-                    preview.DisplaySource += " · 另有 " + missingZones + " 区域暂无位置";
+                    preview.DisplaySource += UiText.MissingAreas + missingZones + UiText.MissingAreasEnd;
                 }
                 previews.Add(preview);
             }
@@ -308,7 +318,7 @@ namespace ObjectsPreview.Integrations
             var preview = new ObjectiveAreaPreview
             {
                 MapInternalName = first.MapInternalName,
-                DisplaySource = "静态中心点（进入该地图后自动学习精确边界）",
+                DisplaySource = UiText.StaticCenter,
                 IsExact = false,
                 MapCenter = first.MapPosition,
                 ZoneCount = 0
@@ -352,6 +362,7 @@ namespace ObjectsPreview.Integrations
             var requested = new HashSet<string>(requestedZoneIds, StringComparer.OrdinalIgnoreCase);
             TriggerWithId[] triggers = Resources.FindObjectsOfTypeAll<TriggerWithId>();
             var captured = new Dictionary<string, AreaRecord>(StringComparer.OrdinalIgnoreCase);
+            var seenColliders = new HashSet<(string, int)>();
             bool changed = false;
             for (int i = 0; i < triggers.Length; i++)
             {
@@ -378,7 +389,7 @@ namespace ObjectsPreview.Integrations
                 for (int j = 0; j < colliders.Length; j++)
                 {
                     Collider collider = colliders[j];
-                    if (collider == null)
+                    if (collider == null || !seenColliders.Add((trigger.Id, collider.GetInstanceID())))
                     {
                         continue;
                     }
@@ -425,9 +436,13 @@ namespace ObjectsPreview.Integrations
 
         private static ShapeRecord BuildShape(Collider collider, out bool exact)
         {
-            exact = collider is BoxCollider;
             var candidates = new List<Vector2>();
+#if IL2CPP
+            var box = collider.TryCast<BoxCollider>();
+#else
             var box = collider as BoxCollider;
+#endif
+            exact = box != null;
             if (box != null)
             {
                 Vector3 half = box.size * 0.5f;
@@ -546,7 +561,7 @@ namespace ObjectsPreview.Integrations
             return true;
         }
 
-        private static bool MapMatches(string map, IList<string> requestedMaps)
+        internal static bool MapMatches(string map, IList<string> requestedMaps)
         {
             if (requestedMaps == null || !System.Linq.Enumerable.Any(requestedMaps,
                 Conditions.SpatialObjectiveResolver.IsSpecificMap))
@@ -555,7 +570,7 @@ namespace ObjectsPreview.Integrations
             }
             for (int i = 0; i < requestedMaps.Count; i++)
             {
-                if (string.Equals(map, requestedMaps[i], StringComparison.OrdinalIgnoreCase))
+                if (MapNameCatalog.Equivalent(map, requestedMaps[i]))
                 {
                     return true;
                 }
@@ -626,6 +641,7 @@ namespace ObjectsPreview.Integrations
                 return;
             }
 
+            ServerRecords.Clear();
             int merged = 0;
             for (int i = 0; i < zones.Count; i++)
             {
@@ -659,13 +675,23 @@ namespace ObjectsPreview.Integrations
                     continue;
                 }
                 record.CenterY /= record.CenterSampleCount;
-                Records[MakeKey(zone.Map, zone.Id)] = record;
+                ServerRecords[MakeKey(zone.Map, zone.Id)] = record;
                 merged++;
             }
 
             _serverRevision = revision;
             ObjectsPreviewPlugin.LogDebug(
                 "Merged exact server quest-zone geometry: " + merged);
+        }
+
+        // Keep separate story rooms and floors independently selectable. A
+        // centroid of several rooms may fall outside every actual trigger.
+        internal static ObjectiveAreaPreview StoryBox(string map, ServerTransformMetadata position,
+            ServerTransformMetadata rotation, ServerTransformMetadata scale)
+        {
+            var record = new AreaRecord { MapInternalName = map, Exact = true };
+            AddServerBox(record, position, rotation, scale);
+            return record.Shapes.Count > 0 ? BuildLearnedPreview(record) : null;
         }
 
         private static void AddServerBox(

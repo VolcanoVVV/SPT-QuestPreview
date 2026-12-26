@@ -16,6 +16,8 @@ namespace ObjectsPreview.Integrations
 
         // Dynamic Maps uses (world X, world Z, world Y) for its map-space Vector3.
         internal Vector3 MapPosition { get; set; }
+        internal bool Pickup { get; set; }
+        internal ObjectiveAreaPreview StoryArea { get; set; }
     }
 
     internal static class StaticObjectiveLocationProvider
@@ -185,7 +187,7 @@ namespace ObjectsPreview.Integrations
                     continue;
                 }
 
-                AddServerLocation(zone.Id, zone.Map, zone.Position, zone.ObjectiveIds);
+                AddServerLocation(zone, zone.Position, zone.Rotation, zone.Scale);
                 if (zone.Groups != null)
                 {
                     for (int groupIndex = 0; groupIndex < zone.Groups.Count; groupIndex++)
@@ -193,7 +195,7 @@ namespace ObjectsPreview.Integrations
                         ServerZoneBoxMetadata group = zone.Groups[groupIndex];
                         if (group != null && group.Position != null)
                         {
-                            AddServerLocation(zone.Id, zone.Map, group.Position, zone.ObjectiveIds);
+                            AddServerLocation(zone, group.Position, group.Rotation, group.Scale);
                         }
                     }
                 }
@@ -205,20 +207,22 @@ namespace ObjectsPreview.Integrations
         }
 
         private static void AddServerLocation(
-            string zoneId,
-            string map,
-            ServerTransformMetadata position,
-            IList<string> objectiveIds)
+            ServerZoneMetadata zone, ServerTransformMetadata position,
+            ServerTransformMetadata rotation, ServerTransformMetadata scale)
         {
+            var objectiveIds = zone.ObjectiveIds;
             var location = new StaticObjectiveLocation
             {
-                MapInternalName = map,
+                MapInternalName = zone.Map,
+                Pickup = zone.Type == "quest-item",
+                StoryArea = zone.Type == "story-trigger"
+                    ? AreaGeometryProvider.StoryBox(zone.Map, position, rotation, scale) : null,
                 MapPosition = new Vector3(
                     (float)position.X,
                     (float)position.Z,
                     (float)position.Y)
             };
-            AddToIndex(ServerLocationsByZone, zoneId, location);
+            if (!location.Pickup) AddToIndex(ServerLocationsByZone, zone.Id, location);
 
             if (objectiveIds == null)
             {
@@ -262,21 +266,12 @@ namespace ObjectsPreview.Integrations
 
             AddKey(condition.id.ToString(), objectiveIds);
 
-            var location = condition as ConditionLocation;
-            if (location != null && location.target != null)
-            {
-                for (int i = 0; i < location.target.Length; i++)
-                {
-                    AddKey(location.target[i], zoneIds);
-                }
-            }
-
-            var oneTarget = condition as ConditionOneTarget;
-            if (oneTarget != null)
-            {
-                AddKey(oneTarget.target, zoneIds);
-            }
-
+            // A one-target node may name an item, trader or prerequisite quest.
+            // Only explicit spatial conditions own a zone target.
+            if (condition is ConditionVisitPlace visit) AddKey(visit.target, zoneIds);
+#if IL2CPP
+            if (condition is ConditionLocationTrigger trigger) AddKey(trigger.target, zoneIds);
+#endif
             var inZone = condition as ConditionInZone;
             if (inZone != null && inZone.zoneIds != null)
             {
@@ -352,7 +347,7 @@ namespace ObjectsPreview.Integrations
                 for (int j = 0; j < output.Count; j++)
                 {
                     if (string.Equals(output[j].MapInternalName, candidate.MapInternalName, StringComparison.OrdinalIgnoreCase) &&
-                        (output[j].MapPosition - candidate.MapPosition).sqrMagnitude < 0.01f)
+                        (output[j].MapPosition - candidate.MapPosition).sqrMagnitude < (candidate.Pickup ? 0.000001f : 0.01f))
                     {
                         duplicate = true;
                         break;
@@ -408,6 +403,10 @@ namespace ObjectsPreview.Integrations
                 case "factory4_night":
                     return "factory4_night";
                 case "ground-zero":
+                case "sandbox":
+                case "sandbox_start":
+                case "sandbox_high":
+                case "ground zero (tarkovdev)":
                     return "Sandbox";
                 case "interchange":
                     return "Interchange";

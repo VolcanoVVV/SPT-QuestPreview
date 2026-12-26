@@ -62,6 +62,7 @@ namespace ObjectsPreview.Integrations
                 int defaultLevel = ReadIntProperty(selectedMap, "DefaultLevel");
                 object selectedLayer = null;
                 object defaultLayer = null;
+                object groundLayer = null;
                 float selectedVolume = float.MaxValue;
                 if (layers != null)
                 {
@@ -74,6 +75,8 @@ namespace ObjectsPreview.Integrations
                         }
 
                         int level = ReadIntProperty(layer, "Level");
+                        if (IsGroundFloor(entry.Key as string) && level >= 0)
+                            groundLayer = layer;
                         if (defaultLayer == null && level == defaultLevel)
                         {
                             defaultLayer = layer;
@@ -108,32 +111,31 @@ namespace ObjectsPreview.Integrations
                 }
 
                 selectedLayer = selectedLayer ?? defaultLayer;
-                if (selectedLayer == null ||
-                    !TryReadVector2Range(
-                        DynamicMapsApi.Property(selectedLayer.GetType(), "ImageBounds")
-                            ?.GetValue(selectedLayer, null),
-                        out Vector2 imageMin,
-                        out Vector2 imageMax))
-                {
-                    return false;
-                }
+                if (selectedLayer == null) return false;
+                float rotation = ReadFloatProperty(selectedMap, "CoordinateRotation");
+                preview = PrepareLayer(selectedLayer, rotation);
+                if (preview == null) return false;
+                preview.DisplayName = DynamicMapsApi.Read(selectedMap, "DisplayName") as string ?? mapInternalName;
+                preview.Levels = layers;
+                preview.GroundIndex = defaultLevel;
 
-                Sprite sprite = DynamicMapsApi.LoadLayer(selectedLayer);
-                if (sprite == null)
+                // Most definitions are zero-based. A named ground floor takes
+                // precedence over a different default level on custom maps.
+                groundLayer ??= defaultLayer;
+                if (groundLayer != null)
                 {
-                    return false;
+                    int ground = ReadIntProperty(groundLayer, "Level");
+                    preview.GroundIndex = ground;
+                    preview.DisplayLevel = FloorNumber(preview.Level, ground);
+                    if (ShowGroundFloor(preview.Level, ground, Settings.GroundFloorAlpha))
+                    {
+                        try { preview.GroundFloor = PrepareLayer(groundLayer, rotation); }
+                        catch (Exception ex)
+                        {
+                            ObjectsPreviewPlugin.LogDebug("Skipping ground layer: " + ex.GetBaseException().Message);
+                        }
+                    }
                 }
-
-                preview = new DynamicMapPreviewLayer
-                {
-                    Sprite = sprite,
-                    ImageMin = imageMin,
-                    ImageMax = imageMax,
-                    CoordinateRotation = ReadFloatProperty(selectedMap, "CoordinateRotation"),
-                    Level = ReadIntProperty(selectedLayer, "Level"),
-                    DisplayName = DynamicMapsApi.Property(mapType, "DisplayName")
-                        ?.GetValue(selectedMap, null) as string ?? mapInternalName
-                };
                 return true;
             }
             catch (Exception ex)
@@ -141,6 +143,96 @@ namespace ObjectsPreview.Integrations
                 ObjectsPreviewPlugin.LogDebug("Unable to prepare Dynamic Maps preview layer: " + ex.Message);
                 return false;
             }
+        }
+
+        private static bool IsGroundFloor(string name) =>
+            string.Equals(name, "Ground Floor", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "Ground Level", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "First Level", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "1F", StringComparison.OrdinalIgnoreCase) || name == "一楼";
+
+        internal static int FloorNumber(int level, int ground) =>
+            ground == 0 && level >= 0 ? level + 1 : level;
+
+        internal static bool ShowGroundFloor(int level, int ground, float alpha) =>
+            ContextAlpha(level, ground, alpha) > 0f;
+
+        internal static float ContextAlpha(int level, int ground, float alpha) =>
+            ground < 0 || alpha <= 0f ? 0f : level == -1 ? alpha * 0.5f : level > ground ? alpha : 0f;
+
+        internal static DynamicMapPreviewLayer AdjacentFloor(DynamicMapPreviewLayer target, int current,
+            int direction, IDictionary<int, DynamicMapPreviewLayer> loaded)
+        {
+            if (target.Levels == null || direction == 0) return null;
+            object closest = null;
+            int distance = int.MaxValue, next = current;
+            foreach (object candidate in target.Levels.Values)
+            {
+                if (candidate == null) continue;
+                int level = ReadIntProperty(candidate, "Level");
+                int delta = (level - current) * direction;
+                if (delta <= 0 || delta >= distance) continue;
+                distance = delta;
+                next = level;
+                closest = candidate;
+            }
+            if (closest == null) return null;
+            if (next == target.Level) return target;
+            if (loaded.TryGetValue(next, out var cached)) return cached;
+            var layer = PrepareLayer(closest, target.CoordinateRotation);
+            if (layer == null) return null;
+            layer.DisplayName = target.DisplayName;
+            layer.Levels = target.Levels;
+            layer.GroundIndex = target.GroundIndex;
+            layer.DisplayLevel = FloorNumber(next, target.GroundIndex);
+            if (ShowGroundFloor(next, target.GroundIndex, Settings.GroundFloorAlpha))
+            {
+                layer.GroundFloor = target.Level == target.GroundIndex ? target : target.GroundFloor;
+                if (layer.GroundFloor == null)
+                {
+                    foreach (object candidate in target.Levels.Values)
+                        if (candidate != null && ReadIntProperty(candidate, "Level") == target.GroundIndex)
+                        {
+                            layer.GroundFloor = PrepareLayer(candidate, target.CoordinateRotation);
+                            break;
+                        }
+                }
+            }
+            return loaded[next] = layer;
+        }
+
+        private static DynamicMapPreviewLayer PrepareLayer(object selectedLayer, float rotation)
+        {
+            if (selectedLayer == null ||
+                !TryReadVector2Range(
+                    DynamicMapsApi.Property(selectedLayer.GetType(), "ImageBounds")
+                        ?.GetValue(selectedLayer, null),
+                    out Vector2 imageMin,
+                    out Vector2 imageMax))
+            {
+                return null;
+            }
+
+            // Dynamic Maps owns SVG tessellation, clipping, LateUpdate and mesh cleanup.
+            // Its texture utility accepts PNG only on versions with a native vector layer.
+            string path = DynamicMapsApi.Read(selectedLayer, "ImagePath") as string;
+            bool vector = path?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true;
+            MethodInfo factory = vector ? DynamicMapsApi.LayerFactory(selectedLayer.GetType()) : null;
+            Sprite sprite = factory == null ? DynamicMapsApi.LoadLayer(selectedLayer) : null;
+            if (factory == null && sprite == null) return null;
+
+            int level = ReadIntProperty(selectedLayer, "Level");
+            return new DynamicMapPreviewLayer
+            {
+                LayerFactory = factory,
+                Definition = selectedLayer,
+                Sprite = sprite,
+                ImageMin = imageMin,
+                ImageMax = imageMax,
+                CoordinateRotation = rotation,
+                Level = level,
+                DisplayLevel = level
+            };
         }
 
         private static int ReadIntProperty(object instance, string propertyName)
@@ -204,14 +296,13 @@ namespace ObjectsPreview.Integrations
         internal static string DescribeTarget(
             Quest quest,
             Condition condition,
-            IList<string> mapInternalNames,
-            bool mapInferred = false)
+            IList<string> mapInternalNames)
         {
             try
             {
                 if (!IsAvailable)
                 {
-                    return "未检测到 Dynamic Maps 动态地图，地图定位不可用";
+                    return UiText.MapsUnavailable;
                 }
 
                 if (!TryResolvePositions(
@@ -221,25 +312,21 @@ namespace ObjectsPreview.Integrations
                     out List<ResolvedPosition> positions,
                     out string error))
                 {
-                    string mapText = mapInternalNames != null && mapInternalNames.Count > 0
-                        ? (mapInferred ? "地图提示：" : "地图要求：") + BuildMapDisplayNames(mapInternalNames) + "\n"
-                        : "目标地图暂未确定\n";
                     bool hasSpatialTarget = Conditions.SpatialObjectiveResolver.GetZoneIds(condition).Count > 0;
-                    return mapText + (hasSpatialTarget
-                        ? "目标区域已识别；尚无局外坐标"
-                        : "暂无坐标收录，请在战局中查看");
+                    return hasSpatialTarget ? UiText.NoOfflinePosition : UiText.NoPosition;
                 }
 
-                return positions.Count > 1
-                    ? string.Format(
-                        "点击在 动态地图 中查看\n共 {0} 个位置",
-                        positions.Count)
-                    : "点击在 动态地图 中查看\n显示目标标记并自动居中";
+                if (positions.Count > 0 && (positions[0].Pickup || (!positions[0].IsStatic && IsPickup(condition))))
+                {
+                    string label = positions[0].IsStatic ? UiText.PickupCandidate : UiText.LivePickup;
+                    return positions.Count > 1 ? string.Format(UiText.CyclePickup, label, positions.Count) : label;
+                }
+                return positions.Count > 1 ? string.Format(UiText.CycleTargets, positions.Count) : UiText.Locate;
             }
             catch (Exception ex)
             {
                 ObjectsPreviewPlugin.LogDebug("Unable to describe Dynamic Maps target: " + ex.Message);
-                return "目标坐标尚不可用；详细原因已写入日志";
+                return UiText.PositionError;
             }
         }
 
@@ -288,7 +375,7 @@ namespace ObjectsPreview.Integrations
             }
             return displayNames.Count > 0
                 ? string.Join(" / ", displayNames.ToArray())
-                : "未知地图";
+                : UiText.UnknownMap;
         }
 
         internal static string ResolveMapDisplayName(string mapName)
@@ -298,6 +385,12 @@ namespace ObjectsPreview.Integrations
                 return string.Empty;
             }
 
+            if (MapNameCatalog.IsCenterArea(mapName))
+            {
+                return UiText.GroundZero;
+            }
+
+            mapName = MapNameCatalog.Canonicalize(mapName);
             string locationId = QuestLocationIdFromMapName(mapName) ?? mapName;
             string localizationKey = locationId + " Name";
             try
@@ -320,7 +413,7 @@ namespace ObjectsPreview.Integrations
             }
 
             return LooksLikeMongoId(mapName)
-                ? "未知地图"
+                ? UiText.UnknownMap
                 : QualifyFactoryDisplayName(mapName, mapName);
         }
 
@@ -328,11 +421,11 @@ namespace ObjectsPreview.Integrations
         {
             if (string.Equals(mapName, "factory4_day", StringComparison.OrdinalIgnoreCase))
             {
-                return displayName + "（白天）";
+                return displayName + UiText.Day;
             }
             if (string.Equals(mapName, "factory4_night", StringComparison.OrdinalIgnoreCase))
             {
-                return displayName + "（夜间）";
+                return displayName + UiText.Night;
             }
             return displayName;
         }

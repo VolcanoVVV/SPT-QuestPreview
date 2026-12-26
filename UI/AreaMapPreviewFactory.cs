@@ -15,6 +15,18 @@ namespace ObjectsPreview.UI
             return CreatePointMarker(point, ObjectiveAreaKind.ExtractionPoint);
         }
 
+        internal static ObjectiveAreaPreview CreateMapOverview(string mapInternalName)
+        {
+            return new ObjectiveAreaPreview
+            {
+                Kind = ObjectiveAreaKind.Objective,
+                MapInternalName = mapInternalName,
+                DisplaySource = UiText.MapBounds,
+                IsExact = false,
+                MapCenter = Vector3.zero
+            };
+        }
+
         internal static ObjectiveAreaPreview CreatePointMarker(ObjectiveMapPreviewPoint point,
             ObjectiveAreaKind kind = ObjectiveAreaKind.LocationPoint)
         {
@@ -43,10 +55,12 @@ namespace ObjectsPreview.UI
             TMP_FontAsset font,
             DynamicMapPreviewLayer suppliedLayer = null,
             float usableWidth = 215f,
-            float usableHeight = 355f)
+            float usableHeight = 355f,
+            bool overview = false,
+            bool otherFloor = false)
         {
             DynamicMapPreviewLayer layer = suppliedLayer;
-            if (parent == null || area == null || area.Shapes.Count == 0 ||
+            if (parent == null || area == null ||
                 (layer == null && !DynamicMapsBridge.TryGetPreviewLayer(
                     area.MapInternalName,
                     area.MapCenter,
@@ -78,15 +92,35 @@ namespace ObjectsPreview.UI
             mapRoot.sizeDelta = Vector2.zero;
             mapRoot.localRotation = Quaternion.Euler(0f, 0f, layer.CoordinateRotation);
 
-            RectTransform imageRect = CreateMapImage("DynamicMapsLayer", mapRoot, layer.Sprite);
-            imageRect.anchorMin = new Vector2(0.5f, 0.5f);
-            imageRect.anchorMax = new Vector2(0.5f, 0.5f);
-            imageRect.pivot = new Vector2(0.5f, 0.5f);
-            imageRect.sizeDelta = RotatedSize(
-                layer.ImageMax - layer.ImageMin,
-                -layer.CoordinateRotation);
-            imageRect.anchoredPosition = (layer.ImageMin + layer.ImageMax) * 0.5f;
-            imageRect.localRotation = Quaternion.Euler(0f, 0f, -layer.CoordinateRotation);
+            // Each map layer owns its own bounds. Keep both in the same map-space
+            // transform so cropping, rotation and the task marker stay aligned.
+            if (area.Shapes.Count != 0 && layer.GroundFloor != null && Settings.GroundFloorAlpha > 0f)
+            {
+                RectTransform backdrop = CreateRect("GroundFloor", mapRoot);
+                try
+                {
+                    backdrop.anchorMin = backdrop.anchorMax = backdrop.pivot = new Vector2(0.5f, 0.5f);
+                    backdrop.sizeDelta = backdrop.anchoredPosition = Vector2.zero;
+                    CanvasGroup fade = backdrop.gameObject.AddComponent<CanvasGroup>();
+                    fade.alpha = DynamicMapsBridge.ContextAlpha(layer.Level, layer.GroundIndex, Settings.GroundFloorAlpha);
+                    fade.blocksRaycasts = false;
+                    fade.interactable = false;
+                    AddLayer(backdrop, layer.GroundFloor);
+                }
+                catch (Exception ex)
+                {
+                    backdrop.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(backdrop.gameObject);
+                    ObjectsPreviewPlugin.LogDebug("Ground-floor context unavailable: " + ex.GetBaseException().Message);
+                }
+            }
+            try { AddLayer(mapRoot, layer); }
+            catch (Exception ex)
+            {
+                UnityEngine.Object.Destroy(viewportObject);
+                ObjectsPreviewPlugin.LogDebug("Map preview unavailable: " + ex.GetBaseException().Message);
+                return null;
+            }
 
             bool artillery = area.Kind == ObjectiveAreaKind.Artillery;
             bool pointPreview = area.Kind == ObjectiveAreaKind.ExtractionPoint || area.Kind == ObjectiveAreaKind.LocationPoint;
@@ -107,20 +141,27 @@ namespace ObjectsPreview.UI
             }
 
             GetBounds(area.Shapes, out Vector2 min, out Vector2 max);
-            Vector2 center = (min + max) * 0.5f;
-            Vector2 size = max - min;
+            Vector2 center = area.Shapes.Count > 0
+                ? (min + max) * 0.5f
+                : (layer.ImageMin + layer.ImageMax) * 0.5f;
+            Vector2 size = RotatedSize(area.Shapes.Count > 0
+                ? max - min
+                : layer.ImageMax - layer.ImageMin, layer.CoordinateRotation);
             float cropWidth = Mathf.Max(pointPreview ? 160f : 80f, size.x * 1.65f);
             float cropHeight = Mathf.Max(pointPreview ? 160f : 80f, size.y * 1.65f);
             float scale = Mathf.Min(usableWidth / cropWidth, usableHeight / cropHeight);
+            if (pointPreview) scale *= Settings.Zoom;
+            if (overview) scale *= 0.34f;
             scale = Mathf.Clamp(scale, 0.06f, 4f);
 
-            for (int i = 0; i < area.Shapes.Count; i++)
+            for (int i = 0; !otherFloor && !overview && i < area.Shapes.Count; i++)
             {
                 ObjectiveAreaShape source = area.Shapes[i];
                 var graphicObject = RuntimeApi.Create(
                     "Zone" + i,
                     typeof(RectTransform),
                     typeof(CanvasRenderer),
+                    typeof(Image),
                     typeof(AreaPolygonGraphic));
                 graphicObject.transform.SetParent(mapRoot, false);
                 RectTransform graphicRect = graphicObject.GetComponent<RectTransform>();
@@ -139,6 +180,23 @@ namespace ObjectsPreview.UI
             Vector2 rotatedCenter = Rotate(center, layer.CoordinateRotation);
             mapRoot.localScale = new Vector3(scale, scale, 1f);
             mapRoot.anchoredPosition = -rotatedCenter * scale + new Vector2(0f, pointPreview ? 30f : 18f);
+            if (overview)
+            {
+                var box = CreateRect("DetailExtent", viewport);
+                box.sizeDelta = new Vector2(usableWidth, usableHeight) * 0.34f;
+                box.anchoredPosition = new Vector2(0f, 30f);
+                for (int edge = 0; edge < 4; edge++)
+                {
+                    Image line = CreateImage("Edge", box);
+                    line.color = new Color(1f, 0.73f, 0.21f, 1f);
+                    bool horizontal = edge < 2;
+                    float side = edge % 2;
+                    line.rectTransform.anchorMin = horizontal ? new Vector2(0, side) : new Vector2(side, 0);
+                    line.rectTransform.anchorMax = horizontal ? new Vector2(1, side) : new Vector2(side, 1);
+                    line.rectTransform.sizeDelta = horizontal ? new Vector2(0, 2) : new Vector2(2, 0);
+                    line.rectTransform.anchoredPosition = Vector2.zero;
+                }
+            }
 
             TMP_Text caption = CreateText("Caption", viewport, font);
             caption.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -154,9 +212,9 @@ namespace ObjectsPreview.UI
                     ? new Color(0.92f, 0.94f, 0.91f)
                     : new Color(1f, 0.72f, 0.28f);
             caption.text = string.Format(
-                "{0} · {1}层\n{2}",
+                UiText.FloorFormat,
                 layer.DisplayName,
-                layer.Level,
+                layer.DisplayLevel,
                 area.DisplaySource);
             if (pointPreview)
             {
@@ -167,13 +225,41 @@ namespace ObjectsPreview.UI
                 labelBackground.rectTransform.sizeDelta = new Vector2(0f, 72f);
                 labelBackground.color = new Color(0.025f, 0.04f, 0.05f, 0.94f);
                 labelBackground.transform.SetSiblingIndex(caption.transform.GetSiblingIndex());
-                caption.text = DynamicMapsBridge.ResolveMapDisplayName(area.MapInternalName) + "\n" + area.DisplaySource;
+                caption.text = string.Format(UiText.FloorFormat, DynamicMapsBridge.ResolveMapDisplayName(area.MapInternalName),
+                    layer.DisplayLevel, area.DisplaySource);
                 caption.enableAutoSizing = true;
                 caption.fontSizeMin = 10f;
                 caption.fontSizeMax = 13f;
             }
 
+            if (overview) caption.text = UiText.AreaOverview + DynamicMapsBridge.ResolveMapDisplayName(area.MapInternalName);
+            else if (otherFloor) caption.text = UiText.ReferenceFloor + layer.DisplayLevel + UiText.OtherFloor;
+            if (!overview && ObjectiveCellInput.Expanded && Settings.PinEnabled && layer.Levels?.Count > 1)
+            {
+                caption.enableAutoSizing = true;
+                caption.fontSizeMin = 10f;
+                caption.fontSizeMax = 13f;
+                caption.text += UiText.FloorHint;
+            }
             return viewportObject;
+        }
+
+        private static void AddLayer(RectTransform parent, DynamicMapPreviewLayer layer)
+        {
+            if (layer.LayerFactory != null)
+            {
+                var component = layer.LayerFactory.Invoke(null, new object[] {
+                    parent.gameObject, "DynamicMapsLayer", layer.Definition, -layer.CoordinateRotation
+                }) as Component;
+                if (component == null) throw new InvalidOperationException("Empty map layer");
+                component.transform.localScale = Vector3.one;
+                return;
+            }
+            RectTransform imageRect = CreateMapImage("DynamicMapsLayer", parent, layer.Sprite);
+            imageRect.anchorMin = imageRect.anchorMax = imageRect.pivot = new Vector2(0.5f, 0.5f);
+            imageRect.sizeDelta = RotatedSize(layer.ImageMax - layer.ImageMin, -layer.CoordinateRotation);
+            imageRect.anchoredPosition = (layer.ImageMin + layer.ImageMax) * 0.5f;
+            imageRect.localRotation = Quaternion.Euler(0f, 0f, -layer.CoordinateRotation);
         }
 
         private static void GetBounds(
@@ -276,7 +362,9 @@ namespace ObjectsPreview.UI
         }
     }
 
-    internal sealed class AreaPolygonGraphic : MaskableGraphic
+    // Keep the Graphic and canvas rebuild callbacks native to Unity. IL2CPP
+    // cannot reliably dispatch an injected MaskableGraphic.OnPopulateMesh.
+    internal sealed class AreaPolygonGraphic : MonoBehaviour
     {
 #if IL2CPP
         public AreaPolygonGraphic(System.IntPtr pointer) : base(pointer) { }
@@ -285,6 +373,9 @@ namespace ObjectsPreview.UI
         private Color _fill;
         private Color _stroke;
         private float _strokeWidth;
+        private Image _image;
+        private Mesh _mesh;
+        private bool _submitted;
 
         internal void Set(IList<Vector2> points, Color fill, Color stroke, float strokeWidth)
         {
@@ -299,15 +390,41 @@ namespace ObjectsPreview.UI
             _fill = fill;
             _stroke = stroke;
             _strokeWidth = strokeWidth;
-            raycastTarget = false;
-            SetVerticesDirty();
+            _image = GetComponent<Image>();
+            _image.raycastTarget = false;
+            // An ordinary Image rebuild must never flash a viewport-sized white quad.
+            _image.color = Color.clear;
+            _submitted = false;
         }
 
-#if IL2CPP
-        public override void OnPopulateMesh(VertexHelper helper)
-#else
-        protected override void OnPopulateMesh(VertexHelper helper)
-#endif
+        private void OnEnable() => _submitted = false;
+
+        private void LateUpdate()
+        {
+            if (_image == null || _points.Count < 3 || (_submitted && !_image.m_VertsDirty)) return;
+            if (_mesh == null)
+            {
+                _mesh = new Mesh { name = "ObjectsPreview.AreaBoundary" };
+                var helper = new VertexHelper();
+                try
+                {
+                    Populate(helper);
+                    helper.FillMesh(_mesh);
+                }
+                finally { helper.Dispose(); }
+            }
+            _image.Rebuild(CanvasUpdate.PreRender);
+            _image.canvasRenderer.SetMesh(_mesh);
+            _submitted = true;
+        }
+
+        private void OnDestroy()
+        {
+            if (_mesh != null) UnityEngine.Object.Destroy(_mesh);
+            _mesh = null;
+        }
+
+        private void Populate(VertexHelper helper)
         {
             helper.Clear();
             if (_points.Count < 3)

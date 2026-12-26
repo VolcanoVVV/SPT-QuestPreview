@@ -40,6 +40,8 @@ namespace ObjectsPreview.Models
 
     internal sealed class CombatObjectivePreview
     {
+        internal bool UnderArtilleryFire;
+        internal bool HasArea => UnderArtilleryFire || ZoneIds.Count != 0;
         internal string Target;
         internal int Distance;
         internal string DistanceCompareMethod;
@@ -178,11 +180,17 @@ namespace ObjectsPreview.Models
 
     internal sealed class ObjectivePreviewModel
     {
+        internal Condition NestedItem;
         internal bool LocationMapInferred;
         internal ObjectivePreviewKind Kind;
         internal string QuestId;
         internal string ConditionId;
         internal string Description;
+        internal string Guide;
+        internal bool GuideReplacesDescription;
+        internal bool HasMapConstraint;
+        internal readonly List<ConditionEquipment> Equipment = new();
+        internal readonly List<string> AssemblyParts = new();
         internal int RequiredCount;
         internal bool FoundInRaid;
         internal bool HiddenByVisibilityCondition;
@@ -207,6 +215,7 @@ namespace ObjectsPreview.Models
         internal string QuestId;
         internal string ConditionId;
         internal string Name;
+        internal string QuestNameFallback;
         internal string WeaponTemplateId;
         internal readonly List<string> RequiredParts = new List<string>();
     }

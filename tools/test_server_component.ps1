@@ -45,7 +45,7 @@ try {
     Check ($modMetadataTypes.Count -eq 1) 'server assembly contains exactly one IModMetadata implementation'
     Check ($modMetadataTypes[0].IsPublic) 'SPT can discover the public mod metadata type'
     $modMetadata = [Activator]::CreateInstance($modMetadataTypes[0])
-    Check ($modMetadata.ModGuid -eq 'com.volcano.objectspreview' -and $modMetadata.Name -eq 'Volcano-ObjectsPreview') 'mod metadata has stable identity'
+    Check ($modMetadata.ModGuid -eq 'com.volcano.objectpreview-server' -and $modMetadata.Name -eq 'Volcano-ObjectsPreview') 'mod metadata has stable identity'
     Check ($modMetadata.Version.ToString() -eq '1.0.0') 'mod metadata reports the component version'
     if ($be) {
         Check ($modMetadata.SptVersion.IsSatisfied('5.0.0-BLEEDINGEDGEMODS')) 'metadata accepts the SPT 5.0 BE prerelease'
@@ -65,6 +65,77 @@ try {
     Check ($jsonZoneParsed -and $jsonZoneArgs[1].Id -eq 'generic_json_zone' -and $jsonZoneArgs[1].Map -eq 'bigmap') 'strict JSON fallback recognizes a complete framework-neutral zone shape'
     Check ([Math]::Abs($jsonZoneArgs[1].Position.Z - 3.5) -lt 0.0001 -and [Math]::Abs($jsonZoneArgs[1].Scale.X - 4) -lt 0.0001) 'JSON fallback preserves transform geometry'
     $jsonZoneDocument.Dispose()
+    $framework = [Text.Json.JsonDocument]::Parse('{"mapId":"bigmap","zones":[{"triggerId":"floor2","center":{"x":"1","y":3.3,"z":2},"size":{"x":10,"y":3,"z":4}},{"id":"bad","center":{"x":"NaN","y":0,"z":0}}]}')
+    $collect = $discoveryType.GetMethod('CollectFrameworkZones', [Reflection.BindingFlags]'Static,NonPublic')
+    $batch = [Activator]::CreateInstance($collect.GetParameters()[1].ParameterType)
+    $collect.Invoke($null,@($framework.RootElement,$batch,$null))
+    Check ($batch.Count -eq 1 -and $batch[0].Id -eq 'floor2' -and $batch[0].Map -eq 'bigmap') 'framework inherited map and non-finite coordinate rejection'
+    Check ($batch[0].Scale.X -eq 10 -and $batch[0].Position.Y -eq 3.3) 'center and size preserve room geometry'
+    $framework.Dispose()
+
+    $readerType = $discoveryType.GetNestedType('VisitPackReader',[Reflection.BindingFlags]::NonPublic)
+    $links = [Collections.Generic.Dictionary[string,Collections.Generic.Dictionary[string,Collections.Generic.HashSet[string]]]]::new()
+    foreach ($key in 'q','other') {
+        $links[$key] = [Collections.Generic.Dictionary[string,Collections.Generic.HashSet[string]]]::new()
+        $links[$key]['visitapi_new_trigger'] = [Collections.Generic.HashSet[string]]::new([string[]]@($key,"$key-child"))
+        $links[$key]['test'] = [Collections.Generic.HashSet[string]]::new([string[]]@($key))
+    }
+    $reader = [Activator]::CreateInstance($readerType,[object[]]@($links))
+    $private = [Reflection.BindingFlags]'Instance,NonPublic'
+    $parts = @{
+        zones = '[{"id":"test","type":"placeitem","locations":["Sandbox","Sandbox_start","Woods","hideout"],"position":{"x":1,"y":2,"z":3},"size":{"x":9,"y":2,"z":6},"rotation":{"y":0.70710678,"w":0.70710678}},{"id":"test","type":"visit","locations":["bigmap"],"position":{"x":1,"y":2,"z":"NaN"}},{"id":"d","type":"dialog","node":"A","trader":"T","locations":["bigmap"],"position":{"x":5,"y":2,"z":4},"onceQuests":[{"id":"q","status":["Started"]}]},{"id":"unlinked","type":"visit","locations":["bigmap"],"position":{"x":1,"y":2,"z":3}}]'
+        finish = '{"variable":{"q":"f","other":"f"}}'
+        dialogue = '{"elements":[{"Lines":[{"Actions":[{"type":"SetVariable","saveScope":"Profile","value":1,"variableId":"f"}],"Trigger":{"Conditions":[{"Conditions":[{"type":"QuestStatus","QuestId":"q"}]}]}}]}]}'
+    }
+    foreach ($kind in 'zones','finish','dialogue') {
+        $doc = [Text.Json.JsonDocument]::Parse($parts[$kind])
+        $readerType.GetMethod('ReadPart',$private).Invoke($reader,@('P','T',$kind,$doc.RootElement))
+        $doc.Dispose()
+        $hits = @($readerType.GetMethod('Resolve',$private).Invoke($reader,$null) | ForEach-Object { $_ })
+        if ($kind -ne 'dialogue') { Check ($hits.Count -eq 2) 'incomplete events never produce a location' }
+    }
+    Check ($hits.Count -eq 3 -and $hits[0].Map -eq 'Sandbox' -and $hits[1].Map -eq 'Woods') 'VisitAPI canonical maps and spatial validation'
+    Check ($hits[0].Scale.X -eq 9 -and [Math]::Abs($hits[0].Rotation.Y-90) -lt 0.001) 'VisitAPI quaternion and box size'
+    Check ($hits[2].Id -eq 'd' -and $hits[2].ObjectiveIds.Count -eq 2 -and $hits[2].ObjectiveIds -contains 'q-child' -and
+        $hits[2].ObjectiveIds -notcontains 'other') 'event restricted to quest and counter child'
+    $doc = [Text.Json.JsonDocument]::Parse($parts.zones.Replace('"d"','"duplicate-event"'))
+    $readerType.GetMethod('ReadPart',$private).Invoke($reader,@('P','T','zones',$doc.RootElement))
+    $doc.Dispose()
+    Check (@($readerType.GetMethod('Resolve',$private).Invoke($reader,$null) | ForEach-Object { $_ }).Count -eq 0) 'ambiguous packs excluded'
+
+    # A pack can add ordinary items. Isolate it by quest and discard disabled,
+    # malformed, duplicate and nested positions before publishing candidates.
+    $spawns = '[
+ {"probability":1,"template":{"Root":"a","Items":[{"_id":"b","_tpl":"visitapi_new_trigger"},{"_id":"a","_tpl":"test"}],"Position":{"x":1,"y":2,"z":3}}},
+ {"probability":0,"template":{"Root":"a","Items":[{"_id":"a","_tpl":"test"}],"Position":{"x":99,"y":2,"z":3}}},
+ {"template":{"Root":"a","Items":[{"_id":"a","_tpl":"test"}],"IsGroupPosition":true,"Position":{"x":88,"y":1,"z":2},"GroupPositions":[
+  {"Position":{"x":1,"y":2,"z":3}},{"Position":{"x":1,"y":6,"z":3}},{"Weight":0,"Position":{"x":77,"y":2,"z":3}},{"Position":{"x":4}}]}}
+]'
+    foreach ($kind in 'loot','quests') {
+        $body = if ($kind -eq 'loot') { '{"reserve":' + $spawns + '}' } else { '{"q":{"_id":"q"}}' }
+        $part = [Text.Json.JsonDocument]::Parse($body)
+        $readerType.GetMethod('ReadPart',$private).Invoke($reader,@('P','T',$kind,$part.RootElement))
+        $part.Dispose()
+        $found = @($readerType.GetMethod('ResolveLoot',$private).Invoke($reader,@($links)) | ForEach-Object { $_ })
+        if ($kind -eq 'loot') { Check ($found.Count -eq 0) 'no pickup link without pack quest' }
+    }
+    Check ($found.Count -eq 1 -and $found[0].Type -eq 'quest-item' -and $found[0].Map -eq 'RezervBase') 'pack loot root and canonical map'
+    Check (($found[0].ObjectiveIds -join ',') -eq 'q') 'no pickup leakage to other packs'
+    Check ($found[0].Position.Y -eq 2 -and $found[0].Groups.Count -eq 1 -and $found[0].Groups[0].Position.Y -eq 6) 'group deduplication preserves floors'
+    $readForced = $server.GetType('ObjectsPreview.Server.QuestItemLocations',$true).GetMethod('ReadForced',[Reflection.BindingFlags]'Static,NonPublic')
+    $wireLoot = '{"spawnpointsForced":' + $spawns + ',"spawnpoints":[' + (' ' * 300000) + ']}'
+    $stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($wireLoot))
+    $forced = $readForced.Invoke($null,@($stream,'bigmap'))
+    Check ($forced.Count -eq 3 -and $stream.Position -lt $stream.Length) 'bounded forced loot read skips the random loot table'
+    $stream.Dispose()
+    if ($be) {
+        $catalog = $server.GetType('ObjectsPreview.Server.ObjectsPreviewMetadataService',$true).GetField('StoryTriggers',[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
+        $skier = @($catalog | Where-Object Id -eq 'Witness_3_visit')
+        $eye = @($catalog | Where-Object Id -eq 'taah_1_visit')
+        Check ($skier.Count -eq 1 -and $skier[0].Map -eq 'TarkovStreets' -and $skier[0].Scale.X -eq 2) 'story apartment trigger'
+        Check ($eye.Count -eq 1 -and $eye[0].Map -eq 'Lighthouse' -and $eye[0].Scale.Z -eq 6) 'story World Eye trigger'
+        Check (@($catalog | Group-Object Map,Id | Where-Object Count -gt 1).Count -eq 0) 'unique story map/trigger pairs'
+    }
 
     $templateType = $core.GetType('SPTarkov.Server.Core.Models.Spt.Tables.TemplateTable', $true)
     $questType = $core.GetType('SPTarkov.Server.Core.Models.Eft.Common.Tables.Quest', $true)
@@ -112,7 +183,7 @@ try {
     $itemObjective.ConditionType = 'HandoverItem'
     $itemObjective.Target = [Activator]::CreateInstance($targetType, [object[]]@($null, 'item_template_not_zone'))
     $finishConditions.Add($itemObjective)
-    foreach ($kind in @('LocationTrigger','SearchAndDestroy')) {
+    foreach ($kind in @('LocationTrigger','SearchAndDestroy','LaunchFlare')) {
         $spatial = [Activator]::CreateInstance($questConditionType, $true)
         $spatial.ConditionType = $kind
         $spatial.Id = $objectiveId
@@ -215,11 +286,24 @@ public sealed class ObjectsPreviewServerTestProviderV2 : IServiceProvider
     $json = $serviceType.GetMethod('BuildJson', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($service, $null)
     $metadata = $json | ConvertFrom-Json
 
+    $syncRequestType = $server.GetType('ObjectsPreview.Server.MetadataSyncRequest', $true)
+    $syncRequest = [Activator]::CreateInstance($syncRequestType)
+    $syncRequest.KnownRevision = $metadata.revision
+    $syncRequest.KnownEtag = 'revision-from-previous-server'
+    $stale = $serviceType.GetMethod('BuildIncrementalJson', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($service, @($syncRequest)) | ConvertFrom-Json
+    Check ($stale.full -and $stale.etag -eq $metadata.etag) 'restart with a reused revision replaces stale maps'
+    $syncRequest.KnownEtag = $metadata.etag
+    $deltaJson = $serviceType.GetMethod('BuildIncrementalJson', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($service, @($syncRequest))
+    $delta = $deltaJson | ConvertFrom-Json
+
     Check ($metadata.schemaVersion -eq 1) 'server schema is versioned'
     Check ($metadata.componentVersion -eq '1.0.0') 'transport metadata reports the 1.0.0 component version'
+    Check ($metadata.revision -gt 0 -and $metadata.etag.Length -gt 0 -and $metadata.full) 'full metadata carries a stable revision and etag'
+    Check (-not $delta.full -and $delta.baseRevision -eq $metadata.revision -and $delta.revision -eq $metadata.revision) 'incremental metadata accepts an unchanged client baseline'
     Check ($metadata.locationZoneIds -contains 'uncatalogued_visit_zone') 'nested VisitPlace target is exported without requiring a custom zone provider'
     Check ($metadata.locationZoneIds -contains 'zone_LocationTrigger' -and $metadata.locationZoneIds -contains 'zone_SearchAndDestroy') '5.0 trigger and destruction targets are exported'
-    Check ($metadata.locationZoneIds.Count -eq 5 -and $metadata.locationZoneIds -notcontains 'item_template_not_zone') 'zone catalog includes scalar/list targets, deduplicates zones and excludes item templates'
+    Check ($metadata.locationZoneIds -contains 'zone_LaunchFlare') 'flare target resolves without per-trader registration'
+    Check ($metadata.locationZoneIds.Count -eq 6 -and $metadata.locationZoneIds -notcontains 'item_template_not_zone') 'zone catalog includes scalar/list targets, deduplicates zones and excludes item templates'
     Check (@($metadata.zones | Where-Object id -eq 'uncatalogued_visit_zone').Count -eq 0) 'a known target ID does not fabricate map coordinates'
     Check ($metadata.quests.Count -eq 1 -and $metadata.quests[0].id -eq '668858720221bbe5f306b2f7') 'final server quest is exported'
     Check ($metadata.quests[0].map -eq 'Sandbox') 'legacy Ground Zero quest location is canonicalized'
@@ -245,7 +329,9 @@ public sealed class ObjectsPreviewServerTestProviderV2 : IServiceProvider
     Check ($routerType.BaseType.FullName -eq 'SPTarkov.Server.Core.DI.StaticRouter') 'metadata endpoint uses the SPT static router pipeline'
     $router = [Activator]::CreateInstance($routerType, [object[]]@($jsonUtil, $service))
     $handled = @($routerType.GetMethod('GetHandledRoutes', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($router, $null))
-    Check ($handled.Count -eq 1 -and $handled[0].route -eq '/objects-preview/metadata') 'SPT router exposes the stable metadata path'
+    Check ($handled.Count -eq 2 -and
+        ($handled.route -contains '/objects-preview/metadata') -and
+        ($handled.route -contains '/objects-preview/metadata/delta')) 'SPT router exposes stable full and incremental metadata paths'
     Write-Output "PASS: $script:passed server component assertions ($Configuration)."
 } finally {
     [AppDomain]::CurrentDomain.remove_AssemblyResolve($resolver)

@@ -85,7 +85,7 @@ namespace ObjectsPreview.UI
             private void BindStatusPreview()
             {
                 Row.PrepareTypeButton(
-                    "状态",
+                    UiText.Status,
                     new Color(0.24f, 0.15f, 0.13f, 0.96f),
                     Settings.ProgressCellSize);
 
@@ -115,17 +115,7 @@ namespace ObjectsPreview.UI
                 Row._input.Configure(Row.ShowCurrentTooltip, null, () => Row.BuildComposedTooltip(BuildStatusTooltip()));
             }
 
-            private string BuildStatusTooltip()
-            {
-                string details = Row._model != null
-                    ? StatusObjectiveFormatter.Build(Row._model.Status, true)
-                    : string.Empty;
-                string description = Row._model != null ? Row._model.Description : string.Empty;
-                return "状态条件" +
-                    (string.IsNullOrEmpty(details) ? string.Empty : "\n" + details) +
-                    Row.BuildFailureDetails() +
-                    (string.IsNullOrEmpty(description) ? string.Empty : "\n\n" + description);
-            }
+            private TooltipContent BuildStatusTooltip() => new TooltipContent(UiText.StatusCondition);
 
             private void BindProgressPreview()
             {
@@ -134,17 +124,17 @@ namespace ObjectsPreview.UI
                 switch (Row._model.Progress.Kind)
                 {
                     case ProgressObjectiveKind.Skill:
-                        fallback = "技";
+                        fallback = UiText.SkillIcon;
                         background = new Color(0.16f, 0.23f, 0.26f, 0.96f);
                         break;
                     case ProgressObjectiveKind.TraderLoyalty:
                     case ProgressObjectiveKind.TraderStanding:
-                        fallback = "商";
+                        fallback = UiText.TraderIcon;
                         background = new Color(0.24f, 0.21f, 0.15f, 0.96f);
                         break;
                     case ProgressObjectiveKind.Level:
                     case ProgressObjectiveKind.PrestigeLevel:
-                        fallback = Row._model.Progress.Kind == ProgressObjectiveKind.Level ? "等" : "转";
+                        fallback = Row._model.Progress.Kind == ProgressObjectiveKind.Level ? UiText.LevelIcon : UiText.PrestigeIcon;
                         background = new Color(0.24f, 0.16f, 0.27f, 0.96f);
                         break;
                     default:
@@ -223,7 +213,7 @@ namespace ObjectsPreview.UI
             private void BindArenaPreview()
             {
                 float previewSize = Settings.ProgressCellSize;
-                Row.PrepareTypeButton("竞", new Color(0.13f, 0.18f, 0.25f, 0.96f), previewSize);
+                Row.PrepareTypeButton(UiText.ArenaIcon, new Color(0.13f, 0.18f, 0.25f, 0.96f), previewSize);
 
                 Sprite nativeIcon = Row.TryGetNativeQuestIcon();
                 if (nativeIcon != null)
@@ -242,7 +232,7 @@ namespace ObjectsPreview.UI
 
                 Row._countText = Row.EnsureText(
                     CountTextName,
-                    Row._view._description,
+                    Row._description,
                     TextAlignmentOptions.BottomRight,
                     Mathf.Clamp(previewSize * 0.22f, 10f, 14f),
                     Color.white);
@@ -263,29 +253,20 @@ namespace ObjectsPreview.UI
                     Math.Max(1, Row._model.RequiredCount));
             }
 
-            private string BuildArenaTooltip()
+            private TooltipContent BuildArenaTooltip()
             {
-                if (Row._model == null || Row._model.Arena == null)
-                {
-                    return string.Empty;
-                }
+                var arena = Row._model.Arena;
+                return new TooltipContent(UiText.Arena)
+                    .Bind(10, TooltipGlyph.Progress, CountProgress, compact: true)
+                    .Add(15, TooltipGlyph.Target, ArenaObjectiveFormatter.BuildModes(arena))
+                    .Add(30, TooltipGlyph.Progress, string.Join("\n", ArenaObjectiveFormatter.BuildPlacementLines(arena)));
+            }
 
-                var lines = new List<string>
-                {
-                    "竞技场目标",
-                    "允许模式：" + ArenaObjectiveFormatter.BuildModes(Row._model.Arena),
-                    string.Format(
-                        "当前进度：{0}/{1}",
-                        Math.Floor(GetConditionProgress()),
-                        Math.Max(1, Row._model.RequiredCount))
-                };
-                lines.AddRange(ArenaObjectiveFormatter.BuildPlacementLines(Row._model.Arena));
-                if (!string.IsNullOrEmpty(Row._model.Description))
-                {
-                    lines.Add(string.Empty);
-                    lines.Add(Row._model.Description);
-                }
-                return string.Join("\n", lines.ToArray());
+            private string CountProgress()
+            {
+                double? value = ReadProgress();
+                return (value.HasValue ? Math.Floor(value.Value).ToString() : "—") +
+                    " / " + Math.Max(1, Row._model.RequiredCount);
             }
 
             private void BindSpecialPreview()
@@ -293,7 +274,7 @@ namespace ObjectsPreview.UI
                 float previewSize = Settings.ProgressCellSize;
                 bool artillery = Row._model.Special.Kind == SpecialObjectiveKind.UnderArtilleryFire;
                 Row.PrepareTypeButton(
-                    artillery ? "炮" : "进",
+                    artillery ? UiText.StrikeIcon : UiText.ProgressIcon,
                     artillery
                         ? new Color(0.28f, 0.16f, 0.10f, 0.96f)
                         : new Color(0.16f, 0.20f, 0.24f, 0.96f),
@@ -318,7 +299,7 @@ namespace ObjectsPreview.UI
 
                 Row._countText = Row.EnsureText(
                     CountTextName,
-                    Row._view._description,
+                    Row._description,
                     TextAlignmentOptions.BottomRight,
                     Mathf.Clamp(previewSize * 0.22f, 10f, 14f),
                     Color.white);
@@ -327,7 +308,7 @@ namespace ObjectsPreview.UI
                 if (artillery)
                 {
                     Row._artilleryAreas.Clear();
-                    if (ArtilleryAreaProvider.TryResolveAll(
+                    if (ArtilleryAreaProvider.TryResolveAll(Row._model.MapInternalNames,
                         out List<ObjectiveAreaPreview> resolvedAreas))
                     {
                         Row._artilleryAreas.AddRange(resolvedAreas);
@@ -363,31 +344,16 @@ namespace ObjectsPreview.UI
                     Math.Max(1, Row._model.RequiredCount));
             }
 
-            private string BuildSpecialTooltip()
+            private TooltipContent BuildSpecialTooltip()
             {
-                if (Row._model == null || Row._model.Special == null)
-                {
-                    return string.Empty;
-                }
-
-                bool artillery = Row._model.Special.Kind == SpecialObjectiveKind.UnderArtilleryFire;
-                string title = artillery ? "特殊环境条件" : "系统进度目标";
-                string requirement = artillery
-                    ? "要求：处于炮击影响范围内"
-                    : string.Format(
-                        "当前值：{0} / 要求：{1} {2}",
-                        Math.Floor(GetConditionProgress()),
-                        ProgressObjectiveResolver.CompareSymbol(Row._model.Special.CompareMethod),
-                        Row._model.Special.RequiredValue.ToString("0.##"));
-                return string.Format(
-                    "{0}\n{1}\n当前进度：{2}/{3}{4}",
-                    title,
-                    requirement,
-                    Math.Floor(GetConditionProgress()),
-                    Math.Max(1, Row._model.RequiredCount),
-                    string.IsNullOrEmpty(Row._model.Description)
-                        ? string.Empty
-                        : "\n\n" + Row._model.Description);
+                var special = Row._model.Special;
+                if (special.Kind == SpecialObjectiveKind.UnderArtilleryFire)
+                    return new TooltipContent(UiText.InStrikeZone)
+                        .Bind(10, TooltipGlyph.Progress, CountProgress, compact: true)
+                        .Add(21, TooltipGlyph.Warning, Row._artilleryAreas.Count > 0
+                            ? UiText.StrikeDisclaimer : UiText.NoStrikes);
+                return new TooltipContent(UiText.SystemProgress).Bind(10, TooltipGlyph.Progress,
+                    () => $"{ReadProgress()?.ToString("0.##") ?? "—"} / {ProgressObjectiveResolver.CompareSymbol(special.CompareMethod)}{special.RequiredValue:0.##}");
             }
 
             private void ShowArtilleryTooltip()
@@ -396,9 +362,23 @@ namespace ObjectsPreview.UI
                 {
                     return;
                 }
+                if (ObjectiveCellInput.Expanded && DynamicMapsBridge.IsAvailable)
+                {
+                    var pages = new System.Collections.Generic.List<ObjectiveTooltipVisualPage>();
+                    foreach (var area in Row._artilleryAreas)
+                        if (DynamicMapsBridge.TryGetPreviewLayer(area.MapInternalName, area.MapCenter, out var layer))
+                            pages.Add(new ObjectiveTooltipVisualPage { MapArea = area, MapLayer = layer });
+                    if (pages.Count > 0)
+                    {
+                        AreaObjectiveTooltip.Hide();
+                        UnifiedObjectiveTooltip.Show(Row.BuildComposedTooltip(BuildSpecialTooltip()),
+                            Row._hostIcon.rectTransform, Row._description, pages);
+                        return;
+                    }
+                }
                 AreaObjectiveTooltip.Show(
                     Row.BuildComposedTooltip(BuildSpecialTooltip()),
-                    Row._view._description,
+                    Row._description,
                     Row._hostIcon.rectTransform,
                     Row.TryGetNativeQuestIcon(),
                     Row._artilleryAreas);
@@ -411,8 +391,9 @@ namespace ObjectsPreview.UI
 
             private void BindSellPreview()
             {
+                Row.ItemView.SubscribeInventoryEvents();
                 float previewSize = Settings.ProgressCellSize;
-                Row.PrepareTypeButton("售", new Color(0.22f, 0.20f, 0.14f, 0.96f), previewSize);
+                Row.PrepareTypeButton(UiText.SellIcon, new Color(0.22f, 0.20f, 0.14f, 0.96f), previewSize);
                 Row._progressIcon = Row.EnsureImage(ProgressIconName, 1f);
                 Row._progressIcon.sprite = null;
                 Row._progressIcon.color = Color.white;
@@ -436,7 +417,7 @@ namespace ObjectsPreview.UI
 
                 Row._countText = Row.EnsureText(
                     CountTextName,
-                    Row._view._description,
+                    Row._description,
                     TextAlignmentOptions.BottomRight,
                     Mathf.Clamp(previewSize * 0.22f, 10f, 14f),
                     Color.white);
@@ -519,7 +500,8 @@ namespace ObjectsPreview.UI
                     Math.Max(1, Row._model.RequiredCount));
             }
 
-            private double GetConditionProgress()
+            private double GetConditionProgress() => ReadProgress() ?? 0;
+            internal double? ReadProgress()
             {
                 try
                 {
@@ -535,31 +517,20 @@ namespace ObjectsPreview.UI
                 {
                     ObjectsPreviewPlugin.LogDebug("Unable to read objective progress: " + ex.Message);
                 }
-                return 0d;
+                return null;
             }
 
-            private string BuildSellTooltip()
+            private TooltipContent BuildSellTooltip()
             {
-                if (Row._model == null || Row._model.Sell == null)
-                {
-                    return string.Empty;
-                }
-
-                string traderName = Row._model.Sell.TraderId;
-                ProgressObjectiveResolver.TryGetCurrent(
-                    CreateSellTraderPreview(),
-                    out double ignored,
-                    out traderName);
-                return string.Format(
-                    "出售给：{0}\n已出售：{1}/{2}\n任务接受的物品模板：{3}\n{4}\n双击前往商人交易界面{5}",
-                    traderName,
-                    Math.Floor(GetConditionProgress()),
-                    Math.Max(1, Row._model.RequiredCount),
-                    Row._model.Sell.AcceptedTemplateCount,
-                    BuildOwnedSellItemsTooltip(),
-                    string.IsNullOrEmpty(Row._model.Description)
-                        ? string.Empty
-                        : "\n\n" + Row._model.Description);
+                var sell = Row._model.Sell;
+                ProgressObjectiveResolver.TryGetCurrent(CreateSellTraderPreview(), out _, out string name);
+                var doc = new TooltipContent(UiText.SellPrefix + (name ?? sell.TraderId))
+                    .Bind(10, TooltipGlyph.Progress, CountProgress, compact: true)
+                    .Add(15, TooltipGlyph.Box, string.Format(UiText.AcceptedTypes, sell.AcceptedTemplateCount), true)
+                    .Bind(35, TooltipGlyph.Box, BuildOwnedSellItemsTooltip, Row.ItemView.Revision);
+                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                    doc.Add(80, TooltipGlyph.Action, UiText.GoTrader);
+                return doc;
             }
 
             private string BuildOwnedSellItemsTooltip()
@@ -567,7 +538,7 @@ namespace ObjectsPreview.UI
                 if (Row._model == null || Row._model.Sell == null ||
                     Row._model.Sell.AcceptedTemplateIds.Count == 0)
                 {
-                    return "仓库中符合条件：暂无";
+                    return UiText.NoneToSell;
                 }
 
                 Inventory inventory = Row._questController != null &&
@@ -576,7 +547,7 @@ namespace ObjectsPreview.UI
                     : null;
                 if (inventory == null)
                 {
-                    return "仓库中符合条件：读取中";
+                    return UiText.SellLoading;
                 }
 
                 try
@@ -607,7 +578,7 @@ namespace ObjectsPreview.UI
 
                     if (owned.Count == 0)
                     {
-                        return "仓库中符合条件：暂无";
+                        return UiText.NoneToSell;
                     }
 
                     const int displayLimit = 8;
@@ -620,14 +591,14 @@ namespace ObjectsPreview.UI
                         "\n",
                         visible.Select(pair => "  • " + pair.Key + " × " + pair.Value).ToArray());
                     string omitted = owned.Count > displayLimit
-                        ? "\n  ……另有 " + (owned.Count - displayLimit) + " 种"
+                        ? UiText.Omitted + (owned.Count - displayLimit) + UiText.MoreTypes
                         : string.Empty;
-                    return "仓库中符合条件：\n" + lines + omitted;
+                    return UiText.Sellable + lines + omitted;
                 }
                 catch (Exception ex)
                 {
                     ObjectsPreviewPlugin.LogDebug("Unable to enumerate sell objective inventory matches: " + ex.Message);
-                    return "仓库中符合条件：读取失败";
+                    return UiText.SellError;
                 }
             }
 
@@ -769,122 +740,96 @@ namespace ObjectsPreview.UI
                 }
             }
 
-            private string BuildProgressTooltip()
+            private TooltipContent BuildProgressTooltip()
             {
-                if (Row._model == null || Row._model.Progress == null)
-                {
-                    return string.Empty;
-                }
-
-                ProgressObjectivePreview preview = Row._model.Progress;
-                bool available = ProgressObjectiveResolver.TryGetCurrent(
-                    preview,
-                    out double current,
-                    out string displayName);
-                if (preview.Kind == ProgressObjectiveKind.Level ||
-                    preview.Kind == ProgressObjectiveKind.PrestigeLevel)
-                {
-                    // The active quest checker is authoritative for profile-wide
-                    // conditions and avoids depending on version-specific Profile APIs.
-                    current = GetConditionProgress();
-                    displayName = "当前档案";
-                    available = true;
-                }
+                var preview = Row._model.Progress;
                 string kind;
                 switch (preview.Kind)
                 {
                     case ProgressObjectiveKind.Skill:
-                        kind = "技能等级";
+                        kind = UiText.SkillLevel;
                         break;
                     case ProgressObjectiveKind.TraderLoyalty:
-                        kind = "商人忠诚等级";
+                        kind = UiText.Loyalty;
                         break;
                     case ProgressObjectiveKind.TraderStanding:
-                        kind = "商人信誉";
+                        kind = UiText.Standing;
                         break;
                     case ProgressObjectiveKind.PrestigeLevel:
-                        kind = "转生等级";
+                        kind = UiText.Prestige;
                         break;
                     case ProgressObjectiveKind.Level:
-                        kind = "角色等级";
+                        kind = UiText.PlayerLevel;
                         break;
                     default:
-                        kind = "藏身处设施等级";
+                        kind = UiText.StationLevel;
                         break;
                 }
-
-                string currentText = available ? FormatProgressValue(current, preview.Kind) : "读取中";
-                string requiredText = FormatProgressValue(preview.RequiredValue, preview.Kind);
-                bool satisfied = available && ProgressObjectiveResolver.IsSatisfied(preview, current);
-                string state = satisfied
-                    ? "<color=#80D85A>已达标</color>"
-                    : "<color=#D9B45A>未达标</color>";
-                string navigation = preview.Kind == ProgressObjectiveKind.HideoutArea
-                    ? "\n双击前往对应藏身处设施"
-                    : preview.Kind == ProgressObjectiveKind.TraderLoyalty ||
-                      preview.Kind == ProgressObjectiveKind.TraderStanding
-                        ? "\n双击前往商人交易界面"
-                        : string.Empty;
-                return string.Format(
-                    "{0}：{1}\n当前：{2} / 要求：{3}{4}\n{5}{6}{7}",
-                    kind,
-                    displayName,
-                    currentText,
-                    ProgressObjectiveResolver.CompareSymbol(preview.CompareMethod),
-                    requiredText,
-                    state,
-                    navigation,
-                    string.IsNullOrEmpty(Row._model.Description) ? string.Empty : "\n\n" + Row._model.Description);
+                var doc = new TooltipContent(kind);
+                doc.Bind(10, TooltipGlyph.Progress, () =>
+                {
+                    bool available = ProgressObjectiveResolver.TryGetCurrent(preview, out double current, out string name);
+                    if (preview.Kind == ProgressObjectiveKind.Level || preview.Kind == ProgressObjectiveKind.PrestigeLevel)
+                    {
+                        var valueNow = ReadProgress();
+                        current = valueNow ?? 0;
+                        name = "";
+                        available = valueNow.HasValue;
+                    }
+                    string value = available ? FormatProgressValue(current, preview.Kind) : UiText.Checking;
+                    string requirement = ProgressObjectiveResolver.CompareSymbol(preview.CompareMethod) +
+                        FormatProgressValue(preview.RequiredValue, preview.Kind);
+                    string color = available && ProgressObjectiveResolver.IsSatisfied(preview, current) ? "#80D85A" : "#D9B45A";
+                    return (string.IsNullOrEmpty(name) ? "" : name + "  ") +
+                        $"<color={color}>{value}</color> / {requirement}";
+                });
+                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                {
+                    if (preview.Kind == ProgressObjectiveKind.HideoutArea)
+                        doc.Add(80, TooltipGlyph.Action, UiText.GoStation);
+                    else if (preview.Kind == ProgressObjectiveKind.TraderLoyalty || preview.Kind == ProgressObjectiveKind.TraderStanding)
+                        doc.Add(80, TooltipGlyph.Action, UiText.GoTrader);
+                }
+                return doc;
             }
 
-            private string BuildQuestTooltip()
+            private TooltipContent BuildQuestTooltip()
             {
-                if (Row._model == null || Row._model.Quest == null)
-                {
-                    return string.Empty;
-                }
-
-                QuestObjectiveState state = QuestObjectiveResolver.Resolve(
-                    Row._model.Quest,
-                    Row._questController,
-                    Row._model.Description);
-                string satisfied = state.IsSatisfied
-                    ? "<color=#80D85A>已符合</color>"
-                    : "<color=#D9B45A>未符合</color>";
-                string delay = Row._model.Quest.AvailableAfterSeconds > 0
-                    ? "\n状态保持后等待：" + FormatDuration(Row._model.Quest.AvailableAfterSeconds)
-                    : string.Empty;
-                string explanation = QuestObjectiveResolver.BuildConstraintExplanation(Row._model.Quest);
-                return string.Format(
-                    "任务关联：{0}\n发布商人：{1}\n当前状态：{2}\n要求状态：{3}{4}\n{5}{6}\n双击前往发布商人交易界面{7}{8}",
-                    state.QuestName,
-                    state.TraderName,
-                    state.CurrentStatus,
-                    QuestObjectiveResolver.BuildRequiredStatusText(Row._model.Quest),
-                    delay,
-                    state.CurrentStatusAvailable ? satisfied : "<color=#D9B45A>状态暂不可读取</color>",
-                    string.IsNullOrEmpty(explanation) ? string.Empty : "\n" + explanation,
-                    Row.BuildFailureDetails(),
-                    string.IsNullOrEmpty(Row._model.Description)
-                        ? string.Empty
-                        : "\n\n" + Row._model.Description);
+                var quest = Row._model.Quest;
+                QuestObjectiveState Read() => QuestObjectiveResolver.Resolve(quest, Row._questController, Row._model.Description);
+                var state = Read();
+                var doc = new TooltipContent(state.QuestName)
+                    .Add(10, TooltipGlyph.Link, state.TraderName, true)
+                    .Bind(15, TooltipGlyph.Progress, () =>
+                    {
+                        var now = Read();
+                        string color = now.IsSatisfied ? "#80D85A" : "#D9B45A";
+                        return $"<color={color}>{(now.CurrentStatusAvailable ? now.CurrentStatus : UiText.StatusUnknown)}</color>" +
+                            " → " + QuestObjectiveResolver.BuildRequiredStatusText(quest);
+                    })
+                    .Add(30, TooltipGlyph.Link, QuestObjectiveResolver.BuildConstraintExplanation(quest));
+                if (quest.AvailableAfterSeconds > 0)
+                    doc.Add(20, TooltipGlyph.Clock, UiText.Wait + FormatDuration(quest.AvailableAfterSeconds));
+                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                    doc.Add(80, TooltipGlyph.Action, UiText.GoTrader);
+                return doc;
             }
 
             private static string FormatDuration(int seconds)
             {
                 if (seconds < 60)
                 {
-                    return seconds + " 秒";
+                    return seconds + UiText.Seconds;
                 }
                 if (seconds % 3600 == 0)
                 {
-                    return (seconds / 3600) + " 小时";
+                    return (seconds / 3600) + UiText.Hours;
                 }
                 if (seconds % 60 == 0)
                 {
-                    return (seconds / 60) + " 分钟";
+                    return (seconds / 60) + UiText.Minutes;
                 }
-                return (seconds / 60) + " 分 " + (seconds % 60) + " 秒";
+                return (seconds / 60) + UiText.MinutesAnd + (seconds % 60) + UiText.Seconds;
             }
 
             private static string FormatProgressValue(double value, ProgressObjectiveKind kind)

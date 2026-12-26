@@ -67,7 +67,9 @@ namespace ObjectsPreview.UI
 
             private void BindCombatPreview(bool showBodyParts)
             {
-                Row.PrepareTypeButton(showBodyParts ? string.Empty : "K", showBodyParts
+                if (Row._model.Combat?.PlayerEquipmentConditions.Count > 0)
+                    Row.ItemView.SubscribeInventoryEvents();
+                Row.PrepareTypeButton(showBodyParts ? string.Empty : UiText.KillIcon, showBodyParts
                     ? new Color(0.12f, 0.20f, 0.14f, 0.96f)
                     : new Color(0.28f, 0.10f, 0.09f, 0.96f));
 
@@ -97,15 +99,14 @@ namespace ObjectsPreview.UI
                 Row._input.Configure(
                     ShowCombatTooltip,
                     null,
-                    () => Row.BuildComposedTooltip(
-                        Row._model != null ? Row._model.Description : string.Empty),
+                    () => Row.BuildComposedTooltip(new TooltipContent(UiText.CombatGoal)),
                     ShowCombatTooltip,
                     HideCombatTooltip);
 
-                if (Row._model.Combat != null && Row._model.Combat.ZoneIds.Count > 0 &&
+                if (Row._model.Combat != null && Row._model.Combat.HasArea &&
                     DynamicMapsBridge.IsAvailable &&
-                    AreaGeometryProvider.TryResolveAll(
-                        Row._model.Combat.ZoneIds,
+                    AreaGeometryProvider.TryResolveCombat(
+                        Row._model.Combat,
                         Row._model.MapInternalNames,
                         out Row._combatAreas))
                 {
@@ -136,7 +137,7 @@ namespace ObjectsPreview.UI
                     if (BodyPartDiagramFactory.HasKillBodyPartRequirement(Row._model))
                     {
                         bool hasKillVisual = Row._killIcon != null && Row._killIcon.enabled && Row._killIcon.sprite != null;
-                        Row._typeText.text = "K";
+                        Row._typeText.text = UiText.KillIcon;
                         Row._typeText.gameObject.SetActive(!hasKillVisual && _bodyDiagram == null);
                     }
                     else
@@ -233,10 +234,12 @@ namespace ObjectsPreview.UI
                     : null;
                 CombatObjectiveTooltip.Show(
                     Row._model,
-                    Row._view._description,
+                    Row._description,
                     Row._hostIcon.rectTransform,
                     inventory,
-                    Row.TryGetNativeQuestIcon());
+                    Row.TryGetNativeQuestIcon(),
+                    Row.ItemView.Revision,
+                    Row.ProgressView.ReadProgress);
             }
 
             private static void HideCombatTooltip()

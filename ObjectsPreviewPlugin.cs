@@ -9,6 +9,7 @@ using HarmonyLib;
 using ObjectsPreview.Integrations;
 using ObjectsPreview.Patches;
 using ObjectsPreview.UI;
+using PreviewItemIconCache = ObjectsPreview.UI.ItemIconCache;
 
 namespace ObjectsPreview
 {
@@ -19,8 +20,8 @@ namespace ObjectsPreview
     public sealed class ObjectsPreviewPlugin : BaseUnityPlugin
 #endif
     {
-        internal const string PluginGuid = "com.volcano.objects-preview";
-        internal const string PluginName = "Volcano-ObjectsPreview 火山家的任务目标预览";
+        internal const string PluginGuid = "com.volcano.objectpreview";
+        internal const string PluginName = "Volcano's Quest Preview";
         internal const string PluginVersion = "1.0.0";
 
         internal static ObjectsPreviewPlugin Instance { get; private set; }
@@ -63,6 +64,7 @@ namespace ObjectsPreview
         {
             public PreviewUpdate(IntPtr pointer) : base(pointer) { }
             public void Update() => Instance?.Update();
+            public void OnApplicationQuit() => Instance?.OnDestroy();
         }
 #endif
         private void Awake()
@@ -96,6 +98,10 @@ namespace ObjectsPreview
             {
                 typeof(HiddenObjectiveVisibilityPatch),
                 typeof(QuestObjectiveViewShowPatch),
+#if IL2CPP
+                typeof(StoryObjectivePatch),
+                typeof(StoryVisibilityPatch),
+#endif
                 typeof(QuestObjectiveViewClosePatch)
             };
 
@@ -117,6 +123,7 @@ namespace ObjectsPreview
         {
             try
             {
+                ObjectiveCellInput.CloseActive();
                 DynamicMapsBridge.RefreshAvailability();
                 HiddenObjectiveVisibilityPatch.RefreshActiveViews();
                 ObjectivePreviewController.RefreshAll();
@@ -129,6 +136,23 @@ namespace ObjectsPreview
 
         private void Update()
         {
+#if IL2CPP
+            bool wasChinese = UiText.Chinese;
+            ConfigMenu.Tick();
+            if (wasChinese != UiText.Chinese)
+            {
+                // Bound rows and open tooltips hold strings from the previous locale.
+                ObjectiveCellInput.CloseActive();
+                DynamicMapsBridge.RefreshLanguage();
+                ObjectivePreviewController.RefreshAll();
+            }
+#endif
+            ObjectiveCellInput.TickHover();
+            RuntimeTaskPump.Tick();
+            ObjectiveRuntimeScheduler.Tick();
+            TooltipRuntimeScheduler.Tick();
+            RuntimeComponentScheduler.Tick();
+            PreviewItemIconCache.Tick();
             ServerMetadataProvider.Tick();
             AreaGeometryProvider.Tick();
             if (ServerMetadataProvider.ConsumeRefreshRequest())
@@ -139,16 +163,24 @@ namespace ObjectsPreview
 
         private void OnDestroy()
         {
+            if (!ReferenceEquals(Instance, this)) return;
             try
             {
                 Config.SettingChanged -= OnSettingChanged;
+                ConfigMenu.Reset();
+                ObjectiveCellInput.CloseActive();
                 ObjectivePreviewController.Shutdown();
+                ObjectiveRuntimeScheduler.Shutdown();
                 CombatObjectiveTooltip.Shutdown();
                 AreaObjectiveTooltip.Shutdown();
                 UnifiedObjectiveTooltip.Shutdown();
+                TooltipFrame.ShutdownPool();
+                RuntimeTaskPump.Shutdown();
+                TooltipRuntimeScheduler.Shutdown();
+                RuntimeComponentScheduler.Shutdown();
                 FirIconResolver.Shutdown();
                 DynamicMapsBridge.Shutdown();
-                ObjectsPreview.UI.ItemIconCache.ShutdownCache();
+                PreviewItemIconCache.ShutdownCache();
                 ProgressObjectiveResolver.Shutdown();
                 ExitIconResolver.Reset();
                 KillIconResolver.Reset();

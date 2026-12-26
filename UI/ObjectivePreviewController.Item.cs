@@ -22,6 +22,9 @@ namespace ObjectsPreview.UI
         private sealed class ItemRenderer : Renderer
         {
             private bool _inventoryDirty;
+            private int _revision;
+            private int _stock;
+            internal int Revision() => _revision;
             // The IL2CPP wrapper exposes managed event accessors. Keep the same delegates for removal.
             private Action<AddItemEventArgs> _added;
             private Action<RemoveItemEventArgs> _removed;
@@ -149,7 +152,7 @@ namespace ObjectsPreview.UI
                     {
                         Item recommendedBuild = WeaponBuildLauncher.CreateRecommendedBuild(
                             Row._model.WeaponBuild,
-                            out _weaponBuildReport);
+                            out _weaponBuildReport, Row._itemController as InventoryController ?? Row._questController?.InventoryController);
                         if (recommendedBuild != null)
                         {
                             _previewItems.Add(recommendedBuild);
@@ -166,7 +169,7 @@ namespace ObjectsPreview.UI
                     {
                         if (_weaponBuildReport != null)
                         {
-                            _weaponBuildReport.Failure = "组装过程中发生异常，详见插件日志";
+                            _weaponBuildReport.Failure = UiText.AssemblyException;
                         }
                         ObjectsPreviewPlugin.LogWarning(
                             "Unable to create recommended WeaponAssembly preview; using the default preset: " + ex.Message);
@@ -235,9 +238,9 @@ namespace ObjectsPreview.UI
                 textRect.offsetMin = Vector2.zero;
                 textRect.offsetMax = Vector2.zero;
                 TMP_Text text = textObject.GetComponent<TMP_Text>();
-                if (Row._view._description != null)
+                if (Row._description != null)
                 {
-                    text.font = Row._view._description.font;
+                    text.font = Row._description.font;
                 }
                 text.text = "⚙";
                 text.fontSize = buttonSize * 0.64f;
@@ -277,19 +280,24 @@ namespace ObjectsPreview.UI
                 }
             }
 
-            private string BuildWeaponBuildTooltip()
+            private TooltipContent BuildWeaponBuildTooltip()
             {
-                WeaponBuildRecommendation recommendation = Row._model != null ? Row._model.WeaponBuild : null;
-                if (recommendation == null)
+                var recommendation = Row._model?.WeaponBuild;
+                if (recommendation == null) return new TooltipContent(UiText.NoRecommendation);
+                // A named preset is authored text. Stock entries only supply a fallback quest name.
+                string title = recommendation.Name;
+                if (string.IsNullOrWhiteSpace(title))
                 {
-                    return "没有为该目标配置推荐配装。";
+                    string key = recommendation.QuestId + " name";
+                    title = SafeLocalize(key);
+                    if (string.IsNullOrWhiteSpace(title) || title == key)
+                        title = recommendation.QuestNameFallback;
                 }
-                string name = string.IsNullOrEmpty(recommendation.Name) ? "推荐配装" : recommendation.Name;
-                return string.Format(
-                    "{0}\n推荐配件：{1} 个\n单击打开武器构建界面；需要藏身处工作台。{2}",
-                    name,
-                    _weaponBuildReport != null ? _weaponBuildReport.RequiredCount : recommendation.RequiredParts.Count,
-                    WeaponBuildDiagnosticsSuffix());
+                var doc = new TooltipContent(string.IsNullOrWhiteSpace(title) ? UiText.Recommendation : title);
+                int count = _weaponBuildReport?.RequiredCount ?? recommendation.RequiredParts.Count;
+                return doc.Add(10, TooltipGlyph.Tool, string.Format(UiText.WorkbenchParts, count))
+                    .Add(30, TooltipGlyph.Box, WeaponBuildDiagnosticsSuffix())
+                    .Add(80, TooltipGlyph.Action, UiText.OpenBuild);
             }
 
             private string WeaponBuildDiagnosticsSuffix()
@@ -386,9 +394,9 @@ namespace ObjectsPreview.UI
                     : string.Empty;
             }
 
-            private void SubscribeInventoryEvents()
+            internal void SubscribeInventoryEvents()
             {
-                if (Row._itemController == null)
+                if (Row._itemController == null || _added != null)
                 {
                     return;
                 }
@@ -420,16 +428,19 @@ namespace ObjectsPreview.UI
             private void OnInventoryItemAdded(AddItemEventArgs args)
             {
                 _inventoryDirty = true;
+                _revision++;
             }
 
             private void OnInventoryItemRemoved(RemoveItemEventArgs args)
             {
                 _inventoryDirty = true;
+                _revision++;
             }
 
             private void OnInventoryItemRefreshed(RefreshItemEventArgs args)
             {
                 _inventoryDirty = true;
+                _revision++;
             }
 
             private void RefreshInventoryProgress()
@@ -439,7 +450,8 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                int current = CountMatchingInventoryItems();
+                int current = _stock = CountMatchingInventoryItems();
+                _revision++;
                 int required = Math.Max(1, Row._model.RequiredCount);
                 Row._countText.text = string.Format("{0}/{1}", current, required);
                 // Having a beacon or placement item is only a readiness signal; it does
@@ -448,7 +460,8 @@ namespace ObjectsPreview.UI
                 bool isActionItem = Row._model.Action != null &&
                     (Row._model.Action.Kind == ObjectiveActionKind.LeaveItemAtLocation ||
                      Row._model.Action.Kind == ObjectiveActionKind.PlaceBeacon);
-                Row._doneText.gameObject.SetActive(!isActionItem && current >= required);
+                Row._doneText.gameObject.SetActive(!isActionItem && Row._model.NestedItem == null &&
+                    Row._condition?.GetType().Name != "ConditionExamineItem" && current >= required);
                 if (Row._doneText.gameObject.activeSelf)
                 {
                     Row._doneText.transform.SetAsLastSibling();
@@ -457,7 +470,7 @@ namespace ObjectsPreview.UI
 
             private int CountMatchingInventoryItems()
             {
-                ConditionItem itemCondition = Row._condition as ConditionItem;
+                ConditionItem itemCondition = (Row._model?.NestedItem ?? Row._condition) as ConditionItem;
                 if (Row._questController == null)
                 {
                     return 0;
@@ -521,18 +534,13 @@ namespace ObjectsPreview.UI
                     (Row._questController != null ? Row._questController.InventoryController : null);
                 if (controller == null || controller.Inventory == null || condition == null ||
                     condition.target == null || condition.target.Length == 0 ||
-                    string.IsNullOrEmpty(condition.target[0]))
+                    !condition.target.Any(id => !string.IsNullOrWhiteSpace(id)))
                 {
                     return 0;
                 }
 
                 int total = 0;
-                IEnumerable<Item> items = controller.Inventory.GetAllItemByTemplate(condition.target[0]);
-                if (items == null)
-                {
-                    return 0;
-                }
-                foreach (Weapon weapon in items.OfType<Weapon>())
+                foreach (Weapon weapon in AssemblyCandidates(controller, condition))
                 {
                     if (!weapon.MissingVitalParts.Any() &&
                         Inventory.IsWeaponFitsCondition(weapon, condition, false))
@@ -541,6 +549,26 @@ namespace ObjectsPreview.UI
                     }
                 }
                 return total;
+            }
+
+            private static IEnumerable<Weapon> AssemblyCandidates(InventoryController controller, ConditionWeaponAssembly condition)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string target in condition.target)
+                {
+                    if (string.IsNullOrWhiteSpace(target) || !seen.Add(target)) continue;
+                    var items = controller.Inventory.GetAllItemByTemplate(target);
+                    if (items == null) continue;
+                    foreach (Item item in items)
+                    {
+#if IL2CPP
+                        Weapon weapon = item as Weapon ?? item?.TryCast<Weapon>();
+#else
+                        Weapon weapon = item as Weapon;
+#endif
+                        if (weapon != null) yield return weapon;
+                    }
+                }
             }
 
             private static int CountItemStacks(IEnumerable<Item> items)
@@ -594,110 +622,35 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                try
-                {
-                    // The hover panel must not remain above the original inspector after
-                    // the latter has successfully opened.
-                    UnifiedObjectiveTooltip.Hide();
-                    var context = new DefaultItemContext(_item, EItemViewType.Quest);
-                    var interactions = context.GetItemContextInteractions(null);
-                    ItemUiContext.Instance.Inspect(context, interactions);
-                }
-                catch (Exception ex)
-                {
-                    // GetPresetItem creates a detached read-only preset. EFT opens the
-                    // specification window first, then some weapon mod slot views ask the
-                    // inventory controller whether the detached parent can be removed.
-                    // That late owner check throws even though the inspector is already
-                    // visible and usable; treating it as an open failure produced the
-                    // misleading tooltip reported by users.
-                    if (IsDetachedPreviewOwnerException(ex))
-                    {
-                        ObjectsPreviewPlugin.LogDebug(
-                            "Original item inspector opened a detached preview preset; ignored its late owner check.");
-                        UnifiedObjectiveTooltip.Hide();
-                        return;
-                    }
-                    ObjectsPreviewPlugin.LogWarning("Unable to inspect objective item: " + ex);
-                    Row.ShowMessageTooltip("无法打开原生物品详情，详细原因已写入日志。\n" + BuildItemTooltip());
-                }
+                if (!TooltipItemLink.Inspect(_item))
+                    Row.ShowMessageTooltip(UiText.ItemError);
             }
 
-            private static bool IsDetachedPreviewOwnerException(Exception exception)
+            private TooltipContent BuildItemTooltip()
             {
-                for (Exception current = exception; current != null; current = current.InnerException)
+                var model = Row._model;
+                if (_item == null || model == null) return new TooltipContent(UiText.ItemGoal);
+                var doc = new TooltipContent(SafeItemName(_item));
+                bool build = model.Kind == ObjectivePreviewKind.WeaponAssembly;
+                bool placing = model.Action?.Kind == ObjectiveActionKind.LeaveItemAtLocation ||
+                    model.Action?.Kind == ObjectiveActionKind.PlaceBeacon;
+                string label = build ? UiText.Ready : placing ? UiText.OnHand : UiText.Stash;
+                doc.Bind(10, TooltipGlyph.Box, () => $"{label}  {_stock} / {Math.Max(1, model.RequiredCount)}", Revision, true);
+                if (placing) doc.Add(15, TooltipGlyph.Warning, UiText.PlacementHint);
+                if (model.ItemTemplateIds.Count > 1 && !build)
+                    doc.Add(16, TooltipGlyph.Link, string.Format(UiText.CombineTypes, model.ItemTemplateIds.Count), true);
+                doc.Add(30, TooltipGlyph.Box, ItemRequirementFormatter.Build((Row._model?.NestedItem ?? Row._condition) as ConditionItem,
+                    _previewItems.Exists(item => item is IRecodableItem)));
+                bool detail = ObjectiveCellInput.Expanded || !Settings.ExpandEnabled;
+                if (build)
                 {
-                    if (!string.IsNullOrEmpty(current.Message) &&
-                        current.Message.IndexOf(
-                            "Trying to get owner of discarded item",
-                            StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        return true;
-                    }
+                    AppendAssemblyChecks(doc, detail);
+                    if (detail) doc.Add(55, TooltipGlyph.Box, WeaponBuildDiagnosticsSuffix());
                 }
-                return false;
-            }
-
-            private string BuildItemTooltip()
-            {
-                if (_item == null)
-                {
-                    return Row._model != null ? Row._model.Description : string.Empty;
-                }
-
-                string localizedName;
-                try
-                {
-                    localizedName = _item.Name.Localized(null);
-                }
-                catch
-                {
-                    localizedName = _item.Name;
-                }
-
-                string fir = Row._model.FoundInRaid
-                    ? "\n" + UnifiedObjectiveTooltip.FirRequirementToken
-                    : string.Empty;
-                string more = Row._model.ItemTemplateIds.Count > 1
-                    ? "\n可选物品：共 " + Row._model.ItemTemplateIds.Count + " 种，符合条件的数量合计"
-                    : string.Empty;
-                string action = Row.LocationView.BuildActionDetails();
-                action += ItemRequirementFormatter.Build(Row._condition as ConditionItem,
-                    _previewItems.Exists(item => item is IRecodableItem));
-                if (Row._model.Action != null &&
-                    (Row._model.Action.Kind == ObjectiveActionKind.LeaveItemAtLocation ||
-                     Row._model.Action.Kind == ObjectiveActionKind.PlaceBeacon))
-                    action += "\n仓库持有仅供备货参考，放置 / 安装后才计入任务进度";
-                int matchingCount = CountMatchingInventoryItems();
-                if (Row._model != null && Row._model.Kind == ObjectivePreviewKind.WeaponAssembly)
-                {
-                    return string.Format(
-                        "{0}\n可提交：{1}/{2}\n{3}\n{4}{5}",
-                        localizedName,
-                        matchingCount,
-                        Row._model.RequiredCount,
-                        BuildWeaponAssemblyChecks(),
-                        _usingRecommendedWeaponPreview
-                            ? "双击查看推荐配装详情"
-                            : "双击查看默认武器详情",
-                        ItemDescriptionSuffix() + WeaponBuildDiagnosticsSuffix());
-                }
-                return string.Format(
-                    "{0}{1}\n仓库符合 / 需求：{2} / {3}{4}{5}\n双击任务行物品格查看详情{6}",
-                    localizedName,
-                    action,
-                    matchingCount,
-                    Row._model.RequiredCount,
-                    fir,
-                    more,
-                    ItemDescriptionSuffix());
-            }
-
-            private string ItemDescriptionSuffix()
-            {
-                return Row._model != null && !string.IsNullOrWhiteSpace(Row._model.Description)
-                    ? "\n\n" + Row._model.Description.Trim()
-                    : string.Empty;
+                if (detail) doc.Add(80, TooltipGlyph.Action, build
+                    ? (_usingRecommendedWeaponPreview ? UiText.ViewSuggested : UiText.ViewDefault)
+                    : UiText.ViewItem);
+                return doc;
             }
 
             private void ShowItemTooltip()
@@ -727,42 +680,87 @@ namespace ObjectsPreview.UI
                 UnifiedObjectiveTooltip.Show(
                     Row.BuildComposedTooltip(BuildItemTooltip()),
                     Row._hostIcon.rectTransform,
-                    Row._view._description,
+                    Row._description,
                     pages,
                     true);
             }
 
-            private string BuildWeaponAssemblyChecks()
+            private void AppendAssemblyChecks(TooltipContent doc, bool detail)
             {
-                ConditionWeaponAssembly condition = Row._condition as ConditionWeaponAssembly;
-                if (condition == null)
+                if (Row._condition is not ConditionWeaponAssembly condition) return;
+                // A single inventory scan feeds every value in this group, even on refresh.
+                int seen = -1;
+                List<AssemblyCheckLine> checks = null;
+                string summary = "";
+                string comparison = "";
+                void Read()
                 {
-                    return Row._model != null ? Row._model.Description : string.Empty;
+                    if (seen == _revision && checks != null) return;
+                    var candidate = FindBestAssemblyCandidate(condition, out int count);
+                    checks = CreateAssemblyChecks(condition, candidate);
+                    int passed = checks.Count(check => check.Passed);
+                    summary = candidate != null
+                        ? string.Format(UiText.Candidate, SafeItemName(candidate), count, passed, checks.Count)
+                        : UiText.NoCandidate;
+                    comparison = "";
+                    if (detail && Settings.WeaponAnalysis)
+                    {
+                        try { comparison = CompareAssemblyOptions(condition, candidate); }
+                        catch (Exception ex) { ObjectsPreviewPlugin.LogDebug("Assembly alternatives: " + ex.Message); }
+                    }
+                    seen = _revision;
                 }
 
-                Weapon candidate = FindBestAssemblyCandidate(condition, out int candidateCount);
-                List<AssemblyCheckLine> checks = CreateAssemblyChecks(condition, candidate);
-                int passed = 0;
-                var rendered = new List<string>();
+                doc.Bind(50, TooltipGlyph.Tool, () => { Read(); return summary; }, Revision);
                 for (int i = 0; i < checks.Count; i++)
                 {
-                    AssemblyCheckLine check = checks[i];
-                    if (check.Passed)
+                    int index = i;
+                    doc.Bind(51, TooltipGlyph.None, () =>
                     {
-                        passed++;
-                        rendered.Add("<color=#80D85A>" + check.Text + "</color>");
-                    }
-                    else
-                    {
-                        rendered.Add(check.Text);
-                    }
+                        Read();
+                        if (index >= checks.Count) return "";
+                        var line = checks[index];
+                        if (line.Passed) return detail ? UiText.Passed + line.Text + "</color>" : "";
+                        return line.Text;
+                    }, Revision, true);
                 }
+                if (detail && Settings.WeaponAnalysis)
+                    doc.Bind(52, TooltipGlyph.Tool, () => { Read(); return comparison; }, Revision);
+            }
 
-                string header = candidate != null
-                    ? string.Format("当前对比：{0}（仓库候选 {1} 把，达标 {2}/{3}）",
-                        SafeItemName(candidate), candidateCount, passed, checks.Count)
-                    : "仓库中没有目标枪械；参数尚无法达标判定";
-                return header + (rendered.Count > 0 ? "\n" + string.Join("\n", rendered.ToArray()) : string.Empty);
+            private string CompareAssemblyOptions(ConditionWeaponAssembly condition, Weapon candidate)
+            {
+                var lines = new List<string>();
+                var controller = Row._itemController as InventoryController ?? Row._questController?.InventoryController;
+                if (candidate != null) lines.Add(DescribeOption(UiText.FromStash, candidate, condition));
+                var simulated = _previewItems.FirstOrDefault() as Weapon;
+                if (simulated != null && simulated != candidate)
+                    lines.Add(DescribeOption(_usingRecommendedWeaponPreview ? UiText.Suggested : UiText.DefaultPreset, simulated, condition));
+                if (condition.containsItems != null && controller?.Inventory != null)
+                {
+                    var owned = new List<string>();
+                    var missing = new List<string>();
+                    foreach (string id in condition.containsItems.Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (string.IsNullOrEmpty(id) || (candidate != null &&
+                            Inventory.AllSlotsContainItem(candidate, new[] { id }))) continue;
+                        var items = controller.Inventory.GetAllItemByTemplate(id);
+                        bool available = items != null && items.Any(item => item != null);
+                        (available ? owned : missing).Add(LocalizeBuildPart(id));
+                    }
+                    if (owned.Count > 0) lines.Add(UiText.OwnedParts + string.Join(" / ", owned));
+                    if (missing.Count > 0) lines.Add(UiText.MissingParts + string.Join(" / ", missing));
+                }
+                return lines.Count > 0 ? "\n" + string.Join("\n", lines) + "\n" : "";
+            }
+
+            private static string DescribeOption(string label, Weapon weapon, ConditionWeaponAssembly condition)
+            {
+                bool accepts = !weapon.MissingVitalParts.Any() && Inventory.IsWeaponFitsCondition(weapon, condition, false);
+                if (accepts) return "<color=#80D85A>" + label + UiText.BuildPassed;
+                var issues = CreateAssemblyChecks(condition, weapon).Where(c => !c.Passed).Select(c => c.Text).ToList();
+                return label + UiText.BuildFailed + (issues.Count == 0 ? UiText.VerifyLimits :
+                    " " + issues.Count + UiText.Issues + string.Join("\n", issues.Take(3)));
             }
 
             private Weapon FindBestAssemblyCandidate(
@@ -770,43 +768,20 @@ namespace ObjectsPreview.UI
                 out int candidateCount)
             {
                 candidateCount = 0;
-                InventoryController controller = Row._itemController as InventoryController;
-                if (controller == null || controller.Inventory == null ||
-                    condition.target == null || condition.target.Length == 0)
-                {
-                    return null;
-                }
-
+                InventoryController controller = Row._itemController as InventoryController ?? Row._questController?.InventoryController;
+                if (controller?.Inventory == null || condition.target == null) return null;
                 Weapon best = null;
                 int bestScore = -1;
                 try
                 {
-                    IEnumerable<string> targetIds = condition.target
-                        .Where(targetId => !string.IsNullOrEmpty(targetId))
-                        .Distinct(StringComparer.OrdinalIgnoreCase);
-                    foreach (string targetId in targetIds)
+                    foreach (Weapon weapon in AssemblyCandidates(controller, condition))
                     {
-                        IEnumerable<Item> items = controller.Inventory.GetAllItemByTemplate(targetId);
-                        if (items == null)
-                        {
-                            continue;
-                        }
-                        foreach (Item item in items)
-                        {
-                            Weapon weapon = item as Weapon;
-                            if (weapon == null)
-                            {
-                                continue;
-                            }
-                            candidateCount++;
-                            List<AssemblyCheckLine> checks = CreateAssemblyChecks(condition, weapon);
-                            int score = checks.Count(check => check.Passed);
-                            if (score > bestScore)
-                            {
-                                best = weapon;
-                                bestScore = score;
-                            }
-                        }
+                        candidateCount++;
+                        bool fits = !weapon.MissingVitalParts.Any() && Inventory.IsWeaponFitsCondition(weapon, condition, false);
+                        int score = fits ? int.MaxValue : CreateAssemblyChecks(condition, weapon).Count(check => check.Passed);
+                        if (score <= bestScore) continue;
+                        best = weapon;
+                        bestScore = score;
                     }
                 }
                 catch (Exception ex)
@@ -821,31 +796,31 @@ namespace ObjectsPreview.UI
                 Weapon weapon)
             {
                 var checks = new List<AssemblyCheckLine>();
-                AddAssemblyParameter(checks, "耐久", weapon != null ? weapon.Repairable.Durability : 0f,
+                AddAssemblyParameter(checks, UiText.Durability, weapon != null ? weapon.Repairable.Durability : 0f,
                     condition.durability, weapon, string.Empty);
-                AddAssemblyParameter(checks, "人机工效", weapon != null ? weapon.ErgonomicsTotal : 0f,
+                AddAssemblyParameter(checks, UiText.Ergonomics, weapon != null ? weapon.ErgonomicsTotal : 0f,
                     condition.ergonomics, weapon, string.Empty);
-                AddAssemblyParameter(checks, "精度", weapon != null ? weapon.TotalAccuracy : 0f,
+                AddAssemblyParameter(checks, UiText.Accuracy, weapon != null ? weapon.TotalAccuracy : 0f,
                     condition.baseAccuracy, weapon, string.Empty);
-                AddAssemblyParameter(checks, "后坐力", weapon != null ? weapon.RecoilTotal : 0f,
+                AddAssemblyParameter(checks, UiText.Recoil, weapon != null ? weapon.RecoilTotal : 0f,
                     condition.recoil, weapon, string.Empty);
-                AddAssemblyParameter(checks, "枪口初速", weapon != null ? weapon.TotalVelocity : 0f,
+                AddAssemblyParameter(checks, UiText.Velocity, weapon != null ? weapon.TotalVelocity : 0f,
                     condition.muzzleVelocity, weapon, " m/s");
-                AddAssemblyParameter(checks, "重量", weapon != null ? weapon.TotalWeight : 0f,
+                AddAssemblyParameter(checks, UiText.Weight, weapon != null ? weapon.TotalWeight : 0f,
                     condition.weight, weapon, " kg");
-                AddAssemblyParameter(checks, "弹匣容量", weapon != null ? weapon.GetMaxMagazineCount() : 0f,
+                AddAssemblyParameter(checks, UiText.Capacity, weapon != null ? weapon.GetMaxMagazineCount() : 0f,
                     condition.magazineCapacity, weapon, string.Empty);
-                AddAssemblyParameter(checks, "有效射程", weapon != null ? weapon.GetSightingRange() : 0f,
+                AddAssemblyParameter(checks, UiText.Range, weapon != null ? weapon.GetSightingRange() : 0f,
                     condition.effectiveDistance, weapon, " m");
-                AddAssemblyParameter(checks, "空战术槽", weapon != null ? weapon.EmptyTacticalSlotCount : 0f,
+                AddAssemblyParameter(checks, UiText.TacticalSlots, weapon != null ? weapon.EmptyTacticalSlotCount : 0f,
                     condition.emptyTacticalSlot, weapon, string.Empty);
 
                 IntVec2 size = weapon != null ? weapon.CalculateCellSize() : new IntVec2();
-                AddAssemblyParameter(checks, "宽度", size.X, condition.width, weapon, " 格");
-                AddAssemblyParameter(checks, "高度", size.Y, condition.height, weapon, " 格");
+                AddAssemblyParameter(checks, UiText.Width, size.X, condition.width, weapon, UiText.Slots);
+                AddAssemblyParameter(checks, UiText.Height, size.Y, condition.height, weapon, UiText.Slots);
 
                 bool vitalParts = weapon != null && !weapon.MissingVitalParts.Any();
-                checks.Add(new AssemblyCheckLine("关键部件完整", vitalParts));
+                checks.Add(new AssemblyCheckLine(UiText.VitalParts, vitalParts));
 
                 if (condition.hasItemFromCategory != null)
                 {
@@ -854,7 +829,7 @@ namespace ObjectsPreview.UI
                         string categoryId = condition.hasItemFromCategory[i];
                         bool passed = weapon != null && Inventory.AllSlotsOfCategory(weapon, new[] { categoryId });
                         checks.Add(new AssemblyCheckLine(
-                            "包含类别：" + SafeLocalize(categoryId + " Name"), passed));
+                            UiText.IncludesClass + SafeLocalize(categoryId + " Name"), passed));
                     }
                 }
                 if (condition.containsItems != null)
@@ -864,7 +839,7 @@ namespace ObjectsPreview.UI
                         string templateId = condition.containsItems[i];
                         bool passed = weapon != null && Inventory.AllSlotsContainItem(weapon, new[] { templateId });
                         checks.Add(new AssemblyCheckLine(
-                            "包含配件：" + SafeLocalize(templateId + " Name"), passed));
+                            UiText.IncludesMod + SafeLocalize(templateId + " Name"), passed));
                     }
                 }
                 return checks;
@@ -885,7 +860,7 @@ namespace ObjectsPreview.UI
                 bool passed = weapon != null && Inventory.Test(current, parameter, weapon, label, false);
                 string currentText = weapon != null ? FormatAssemblyNumber(current) : "—";
                 string text = string.Format(
-                    "{0}：{1}{2} {3} {4}{2}",
+                    UiText.Parameter,
                     label,
                     currentText,
                     unit,

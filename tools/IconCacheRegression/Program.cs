@@ -12,7 +12,15 @@ using UnityEngine;
 
 // Exercise the actual queue source with a controllable renderer and a single
 // thread context, without starting Unity or loading game assets.
-namespace UnityEngine { public class Sprite { } }
+namespace UnityEngine
+{
+    public class Sprite { }
+    public static class Time
+    {
+        private static readonly Stopwatch Clock = Stopwatch.StartNew();
+        public static float unscaledTime => (float)Clock.Elapsed.TotalSeconds;
+    }
+}
 namespace Comfort.Common { public static class Singleton<T> where T : new() { public static T Instance = new T(); } }
 namespace EFT.InventoryLogic { public class Item { public string TemplateId; } }
 namespace EFT { public class ItemFactory { public Item GetPresetItem(string id) => new Item { TemplateId = id }; } }
@@ -47,8 +55,11 @@ internal sealed class PumpContext : SynchronizationContext
         while (!done())
         {
             if (timer.Elapsed.TotalSeconds > 5) throw new Exception("Queue test timed out");
-            if (_work.TryDequeue(out Action work)) work();
-            else Thread.Sleep(1);
+            if (_work.TryDequeue(out Action work))
+                work();
+            else
+                Thread.Sleep(1);
+            ItemIconCache.Tick();
         }
     }
 }
@@ -131,6 +142,19 @@ internal static class Program
         bool emptyCompleted = false;
         ItemIconCache.Request(null, sprite => emptyCompleted = sprite == null);
         Check(emptyCompleted, "invalid template releases waiting page slot");
+        for (int i = 0; i < 260; i++)
+        {
+            bool done = false;
+            string key = "bounded-" + i;
+            ItemIconCache.Request(key, sprite => done = true);
+            if (Next().TemplateId != key) throw new Exception("unexpected queued item");
+            Finish(new Sprite());
+            Context.Until(() => done);
+        }
+        Check(!ItemIconCache.TryGet("bounded-3", out _) && ItemIconCache.TryGet("bounded-4", out _) &&
+            ItemIconCache.TryGet("bounded-259", out _), "bounded cache retains only the latest 256 sprites");
+        ItemIconCache.ShutdownCache();
+        Check(!ItemIconCache.TryGet("bounded-259", out _), "shutdown clears bounded cache");
         Console.WriteLine("PASS: " + _passed + " icon queue assertions (fake renderer; native rendering requires game).");
     }
 }

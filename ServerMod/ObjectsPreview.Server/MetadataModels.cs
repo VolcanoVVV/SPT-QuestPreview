@@ -1,5 +1,7 @@
 ﻿using System.Text.Json.Serialization;
 
+using SPTarkov.Server.Core.Models.Utils;
+
 namespace ObjectsPreview.Server;
 
 internal sealed class MetadataEnvelope
@@ -9,6 +11,19 @@ internal sealed class MetadataEnvelope
 
     [JsonPropertyName("componentVersion")]
     public string ComponentVersion { get; init; } = "1.0.0";
+
+    [JsonPropertyName("revision")]
+    public int Revision { get; init; }
+
+    [JsonPropertyName("etag")]
+    public string Etag { get; init; } = string.Empty;
+
+    [JsonPropertyName("full")]
+    public bool Full { get; init; } = true;
+
+    [JsonPropertyName("baseRevision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BaseRevision { get; init; }
 
     [JsonPropertyName("generatedUtc")]
     public string GeneratedUtc { get; init; } = DateTime.UtcNow.ToString("O");
@@ -25,6 +40,21 @@ internal sealed class MetadataEnvelope
 
     [JsonPropertyName("sources")]
     public List<ZoneSourceMetadata> Sources { get; init; } = [];
+
+    [JsonPropertyName("removedQuestIds")]
+    public List<string> RemovedQuestIds { get; init; } = [];
+
+    [JsonPropertyName("removedZoneKeys")]
+    public List<string> RemovedZoneKeys { get; init; } = [];
+}
+
+public sealed class MetadataSyncRequest : IRequestData
+{
+    [JsonPropertyName("knownRevision")]
+    public int KnownRevision { get; set; }
+
+    [JsonPropertyName("knownEtag")]
+    public string? KnownEtag { get; set; }
 }
 
 internal sealed class QuestMetadata

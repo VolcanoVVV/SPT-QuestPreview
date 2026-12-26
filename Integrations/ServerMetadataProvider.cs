@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using ObjectsPreview.UI;
 #if !IL2CPP
 using Newtonsoft.Json;
 #endif
@@ -19,6 +20,9 @@ namespace ObjectsPreview.Integrations
 
         [JsonProperty("map")]
         public string Map { get; set; }
+
+        [JsonProperty("type")]
+        public string Type { get; set; }
 
         [JsonProperty("position")]
         public ServerTransformMetadata Position { get; set; }
@@ -66,7 +70,9 @@ namespace ObjectsPreview.Integrations
     internal static class ServerMetadataProvider
     {
         private const string MetadataRoute = "/objects-preview/metadata";
+        private const string MetadataDeltaRoute = "/objects-preview/metadata/delta";
         private const int SupportedSchemaVersion = 1;
+        private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(60);
 
         private static readonly object Gate = new object();
         private static Dictionary<string, List<string>> _mapsByQuest =
@@ -77,9 +83,12 @@ namespace ObjectsPreview.Integrations
         private static bool _loaded;
         private static bool _refreshRequested;
         private static int _revision;
+        private static int _serverRevision;
+        private static string _serverEtag;
         private static int _generation;
         private static int _failedAttempts;
         private static DateTime _nextAttemptUtc;
+        private static bool _deltaSupported = true;
 
         internal static int Revision
         {
@@ -105,6 +114,9 @@ namespace ObjectsPreview.Integrations
                 _loaded = false;
                 _failedAttempts = 0;
                 _nextAttemptUtc = DateTime.UtcNow.AddSeconds(5);
+                _serverRevision = 0;
+                _serverEtag = null;
+                _deltaSupported = true;
             }
         }
 
@@ -115,7 +127,9 @@ namespace ObjectsPreview.Integrations
             {
                 if (!_started || _loaded || _loading || DateTime.UtcNow < _nextAttemptUtc)
                 {
-                    return;
+                    if (!_started || _loading || DateTime.UtcNow < _nextAttemptUtc ||
+                        (_loaded && DateTime.UtcNow < _nextAttemptUtc))
+                        return;
                 }
 
                 // BepInEx Awake runs before the SPT HTTP client is ready. The Host
@@ -146,6 +160,9 @@ namespace ObjectsPreview.Integrations
                 _nextAttemptUtc = DateTime.MinValue;
                 _mapsByQuest = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
                 _zones = new List<ServerZoneMetadata>();
+                _serverRevision = 0;
+                _serverEtag = null;
+                _deltaSupported = true;
                 _revision++;
             }
         }
@@ -202,50 +219,107 @@ namespace ObjectsPreview.Integrations
             }
         }
 
-        private static async void LoadAsync(int generation)
+        private static void LoadAsync(int generation)
         {
+            int knownRevision;
+            string knownEtag;
+            bool useDelta;
+            lock (Gate)
+            {
+                knownRevision = _serverRevision;
+                knownEtag = _serverEtag;
+                useDelta = _loaded && _deltaSupported && knownRevision > 0;
+            }
+
+            RuntimeTaskPump.Start(
+                LoadJsonAsync(useDelta, knownRevision, knownEtag),
+                (json, error) => CompleteLoad(generation, useDelta, json, error));
+        }
+
+        private static async Task<string> LoadJsonAsync(bool useDelta, int knownRevision, string knownEtag)
+        {
+            // SPT responses may be Zlib-compressed. GetJsonAsync applies SPT's
+            // decompression and status handling before decoding UTF-8 JSON.
+            if (!useDelta)
+                return await RequestHandler.GetJsonAsync(MetadataRoute);
+
             try
             {
-                // SPT responses may be Zlib-compressed. GetJsonAsync applies SPT's
-                // decompression and status handling before decoding UTF-8 JSON;
-                // reading HttpResponseMessage.Content directly does not.
-                string json = await RequestHandler.GetJsonAsync(MetadataRoute);
-                if (!ApplyJsonGeneration(json, generation))
-                {
-                    ScheduleRetry(generation);
-                }
-            }
-            catch (Exception ex)
-            {
-                // The server component is optional. A missing endpoint, an older
-                // server, or a transient startup race must never disable the client.
-                bool firstFailure;
-                lock (Gate)
-                {
-                    firstFailure = generation == _generation && _failedAttempts == 0;
-                }
-                if (firstFailure)
-                {
-                    ObjectsPreviewPlugin.LogWarning(
-                        "ObjectsPreview.Server metadata could not be read; client fallbacks remain active: " +
-                        ex.Message);
-                }
-                else
-                {
-                    ObjectsPreviewPlugin.LogDebug(
-                        "ObjectsPreview.Server metadata retry failed: " + ex.Message);
-                }
-                ScheduleRetry(generation);
-            }
-            finally
-            {
-                lock (Gate)
-                {
-                    if (generation == _generation)
+                return await RequestHandler.PostJsonAsync(
+                    MetadataDeltaRoute,
+                    PreviewJson.Write(new MetadataSyncRequest
                     {
-                        _loading = false;
-                    }
-                }
+                        KnownRevision = knownRevision,
+                        Etag = knownEtag
+                    }));
+            }
+            catch
+            {
+                lock (Gate) _deltaSupported = false;
+                return await RequestHandler.GetJsonAsync(MetadataRoute);
+            }
+        }
+
+        private static void CompleteLoad(int generation, bool usedDelta, string json, Exception error)
+        {
+            if (error != null)
+            {
+                LogLoadFailure(generation, error);
+                ScheduleRetry(generation);
+                FinishLoading(generation);
+                return;
+            }
+
+            bool applied = ApplyJsonGeneration(json, generation);
+            if (!applied && usedDelta)
+            {
+                // A stale delta can only be recovered by replacing the local
+                // snapshot with the stable full endpoint.
+                lock (Gate) _deltaSupported = false;
+                RuntimeTaskPump.Start(
+                    RequestHandler.GetJsonAsync(MetadataRoute),
+                    (full, fullError) =>
+                    {
+                        if (fullError != null || !ApplyJsonGeneration(full, generation))
+                        {
+                            LogLoadFailure(generation, fullError ??
+                                new InvalidOperationException("Full metadata snapshot was rejected."));
+                            ScheduleRetry(generation);
+                        }
+                        FinishLoading(generation);
+                    });
+                return;
+            }
+
+            if (!applied)
+                ScheduleRetry(generation);
+            FinishLoading(generation);
+        }
+
+        private static void LogLoadFailure(int generation, Exception ex)
+        {
+            bool firstFailure;
+            lock (Gate)
+                firstFailure = generation == _generation && _failedAttempts == 0;
+            string message = ex?.Message ?? "unknown error";
+            if (firstFailure)
+            {
+                ObjectsPreviewPlugin.LogWarning(
+                    "ObjectsPreview.Server metadata could not be read; client fallbacks remain active: " +
+                    message);
+            }
+            else
+            {
+                ObjectsPreviewPlugin.LogDebug("ObjectsPreview.Server metadata retry failed: " + message);
+            }
+        }
+
+        private static void FinishLoading(int generation)
+        {
+            lock (Gate)
+            {
+                if (generation == _generation)
+                    _loading = false;
             }
         }
 
@@ -271,7 +345,13 @@ namespace ObjectsPreview.Integrations
 
         private static bool ApplyJsonGeneration(string json, int generation)
         {
-            ServerMetadataEnvelope envelope = PreviewJson.Read<ServerMetadataEnvelope>(json);
+            ServerMetadataEnvelope envelope;
+            try { envelope = PreviewJson.Read<ServerMetadataEnvelope>(json); }
+            catch (Exception ex)
+            {
+                LogLoadFailure(generation, ex);
+                return false;
+            }
             if (envelope == null || envelope.SchemaVersion != SupportedSchemaVersion)
             {
                 ObjectsPreviewPlugin.LogWarning(
@@ -279,21 +359,50 @@ namespace ObjectsPreview.Integrations
                 return false;
             }
 
-            var mapsByQuest = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-            if (envelope.Quests != null)
+            Dictionary<string, List<string>> mapsByQuest;
+            List<ServerZoneMetadata> zones;
+            bool changed = envelope.Full || envelope.Revision == 0;
+            if (!envelope.Full)
             {
-                for (int i = 0; i < envelope.Quests.Count; i++)
+                lock (Gate)
                 {
-                    ServerQuestMetadata quest = envelope.Quests[i];
-                    if (quest == null || string.IsNullOrEmpty(quest.Id) || string.IsNullOrEmpty(quest.Map))
+                    if (generation != _generation ||
+                        (envelope.BaseRevision.HasValue && envelope.BaseRevision.Value != _serverRevision))
                     {
-                        continue;
+                        return false;
                     }
-                    mapsByQuest[quest.Id] = new List<string> { quest.Map };
+                    mapsByQuest = CloneMaps(_mapsByQuest);
+                    zones = new List<ServerZoneMetadata>(_zones);
                 }
             }
+            else
+            {
+                mapsByQuest = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                if (envelope.Quests != null)
+                {
+                    for (int i = 0; i < envelope.Quests.Count; i++)
+                    {
+                        ServerQuestMetadata quest = envelope.Quests[i];
+                        if (quest == null || string.IsNullOrEmpty(quest.Id) || string.IsNullOrEmpty(quest.Map))
+                            continue;
+                        mapsByQuest[quest.Id] = new List<string> { quest.Map };
+                    }
+                }
+                zones = envelope.Zones == null
+                    ? new List<ServerZoneMetadata>()
+                    : new List<ServerZoneMetadata>(envelope.Zones);
+            }
 
-            List<ServerZoneMetadata> zones = envelope.Zones ?? new List<ServerZoneMetadata>();
+            if (!envelope.Full)
+            {
+                if (envelope.RemovedQuestIds != null)
+                    foreach (string id in envelope.RemovedQuestIds) mapsByQuest.Remove(id);
+                MergeQuestMaps(mapsByQuest, envelope.Quests);
+                MergeZones(zones, envelope.Zones, envelope.RemovedZoneKeys);
+            }
+
+            int nextServerRevision;
+            List<string> locationZoneIds = envelope.LocationZoneIds ?? new List<string>();
             lock (Gate)
             {
                 if (generation != _generation)
@@ -304,10 +413,16 @@ namespace ObjectsPreview.Integrations
                 _zones = zones;
                 _loaded = true;
                 _failedAttempts = 0;
-                _revision++;
-                _refreshRequested = true;
-                AreaGeometryProvider.RegisterZones(envelope.LocationZoneIds);
+                nextServerRevision = envelope.Revision > 0 ? envelope.Revision : _serverRevision + 1;
+                changed = changed || nextServerRevision != _serverRevision;
+                _serverRevision = nextServerRevision;
+                _serverEtag = envelope.Etag;
+                _nextAttemptUtc = DateTime.UtcNow.Add(RefreshInterval);
+                if (changed) _revision++;
+                _refreshRequested |= changed;
             }
+
+            AreaGeometryProvider.RegisterZones(locationZoneIds);
 
             ObjectsPreviewPlugin.LogInfo(string.Format(
                 "Loaded server metadata: quests={0}, zones={1}, component={2}, sources={3}",
@@ -316,6 +431,50 @@ namespace ObjectsPreview.Integrations
                 envelope.ComponentVersion,
                 FormatSources(envelope.Sources)));
             return true;
+        }
+
+        private static Dictionary<string, List<string>> CloneMaps(Dictionary<string, List<string>> source)
+        {
+            var clone = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, List<string>> pair in source)
+                clone[pair.Key] = new List<string>(pair.Value);
+            return clone;
+        }
+
+        private static void MergeQuestMaps(Dictionary<string, List<string>> maps, List<ServerQuestMetadata> quests)
+        {
+            if (quests == null) return;
+            foreach (ServerQuestMetadata quest in quests)
+            {
+                if (quest == null || string.IsNullOrEmpty(quest.Id)) continue;
+                if (string.IsNullOrWhiteSpace(quest.Map)) maps.Remove(quest.Id);
+                else maps[quest.Id] = new List<string> { quest.Map };
+            }
+        }
+
+        private static void MergeZones(List<ServerZoneMetadata> zones, List<ServerZoneMetadata> changed,
+            List<string> removed)
+        {
+            if (removed != null)
+                zones.RemoveAll(zone => ContainsZoneKeyIgnoreCase(removed, ZoneKey(zone)));
+            if (changed == null) return;
+            foreach (ServerZoneMetadata zone in changed)
+            {
+                if (zone == null) continue;
+                string key = ZoneKey(zone);
+                zones.RemoveAll(existing => string.Equals(ZoneKey(existing), key, StringComparison.OrdinalIgnoreCase));
+                zones.Add(zone);
+            }
+        }
+
+        private static string ZoneKey(ServerZoneMetadata zone) =>
+            (zone?.Map ?? string.Empty) + "\0" + (zone?.Id ?? string.Empty);
+
+        private static bool ContainsZoneKeyIgnoreCase(List<string> values, string candidate)
+        {
+            for (int i = 0; i < values.Count; i++)
+                if (string.Equals(values[i], candidate, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         private static string FormatSources(List<ServerMetadataSource> sources)
@@ -357,6 +516,18 @@ namespace ObjectsPreview.Integrations
             [JsonProperty("componentVersion")]
             public string ComponentVersion { get; set; }
 
+            [JsonProperty("revision")]
+            public int Revision { get; set; }
+
+            [JsonProperty("etag")]
+            public string Etag { get; set; }
+
+            [JsonProperty("full")]
+            public bool Full { get; set; } = true;
+
+            [JsonProperty("baseRevision")]
+            public int? BaseRevision { get; set; }
+
             [JsonProperty("quests")]
             public List<ServerQuestMetadata> Quests { get; set; }
 
@@ -368,6 +539,21 @@ namespace ObjectsPreview.Integrations
 
             [JsonProperty("sources")]
             public List<ServerMetadataSource> Sources { get; set; }
+
+            [JsonProperty("removedQuestIds")]
+            public List<string> RemovedQuestIds { get; set; }
+
+            [JsonProperty("removedZoneKeys")]
+            public List<string> RemovedZoneKeys { get; set; }
+        }
+
+        private sealed class MetadataSyncRequest
+        {
+            [JsonProperty("knownRevision")]
+            public int KnownRevision { get; set; }
+
+            [JsonProperty("knownEtag")]
+            public string Etag { get; set; }
         }
 
         private sealed class ServerMetadataSource

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using EFT;
 #if !IL2CPP
 using Newtonsoft.Json;
 #endif
@@ -65,11 +66,65 @@ namespace ObjectsPreview.Integrations
                 return false;
             }
 
-            displayName = entry.Name ?? string.Empty;
+            displayName = combat.SavageRoles.Count == 1
+                ? GetDisplayName(combat.SavageRoles[0]) : entry.Name ?? string.Empty;
             int imageIndex = imageCandidates.Count == 1
                 ? 0
                 : (int)(StableHash(variantSeed) % (uint)imageCandidates.Count);
             return TryLoadPortrait(entry, imageCandidates[imageIndex], out sprite);
+        }
+
+        internal static bool TryGetPortraits(
+            CombatObjectivePreview combat,
+            string variantSeed,
+            out List<Sprite> sprites,
+            out string displayName, List<string> labels = null)
+        {
+            sprites = new List<Sprite>();
+            displayName = string.Empty;
+            if (combat == null)
+            {
+                return false;
+            }
+
+            EnsureLoaded();
+            var seen = new HashSet<Sprite>();
+            for (int i = 0; i < combat.SavageRoles.Count; i++)
+            {
+                string role = combat.SavageRoles[i];
+                if (!EntriesByRole.TryGetValue(role, out PortraitEntry entry))
+                {
+                    continue;
+                }
+
+                List<string> candidates = ResolveImageCandidates(entry, combat);
+                if (candidates.Count == 0)
+                {
+                    continue;
+                }
+
+                int imageIndex = candidates.Count == 1
+                    ? 0
+                    : (int)(StableHash(variantSeed + "|" + role) % (uint)candidates.Count);
+                if (TryLoadPortrait(entry, candidates[imageIndex], out Sprite portrait) &&
+                    portrait != null && seen.Add(portrait))
+                {
+                    sprites.Add(portrait);
+                    labels?.Add(GetDisplayName(role));
+                    if (string.IsNullOrEmpty(displayName))
+                    {
+                        displayName = GetDisplayName(role);
+                    }
+                }
+            }
+
+            if (sprites.Count == 0 && TryGetPortrait(combat, variantSeed, out Sprite fallback, out displayName) &&
+                fallback != null)
+            {
+                sprites.Add(fallback);
+                labels?.Add(displayName);
+            }
+            return sprites.Count > 0;
         }
 
         internal static bool TryGetRandomPortrait(
@@ -172,7 +227,22 @@ namespace ObjectsPreview.Integrations
         {
             if (string.Equals(roleOrTarget, "Any", StringComparison.OrdinalIgnoreCase))
             {
-                return "任意";
+                return UiText.Any;
+            }
+
+            if (string.IsNullOrWhiteSpace(roleOrTarget)) return string.Empty;
+            roleOrTarget = roleOrTarget.Trim();
+            // Use the same locale entry as EFT's elimination objective. Mods can
+            // supply their own role without adding a portrait or changing our data.
+            string key = "QuestCondition/Elimination/Kill/BotRole/" + roleOrTarget;
+            try
+            {
+                string localized = NormalizeRoleName(key.Localized(null), key, roleOrTarget);
+                if (localized != null) return localized;
+            }
+            catch (Exception ex)
+            {
+                ObjectsPreviewPlugin.LogDebug("Role localization unavailable: " + ex.Message);
             }
 
             EnsureLoaded();
@@ -183,7 +253,25 @@ namespace ObjectsPreview.Integrations
                 return string.IsNullOrEmpty(roleEntry.Name) ? roleOrTarget : roleEntry.Name;
             }
 
-            return roleOrTarget ?? string.Empty;
+            return FallbackRoleName(roleOrTarget);
+        }
+
+        internal static string FallbackRoleName(string role)
+        {
+            if (!role.StartsWith("boss", StringComparison.OrdinalIgnoreCase) || role.Length <= 4)
+                return role;
+            string name = role.Substring(4).Trim('_', '-', ' ');
+            if (name.Length == 0) return role;
+            name = System.Text.RegularExpressions.Regex.Replace(name, @"(?<=[a-z0-9])(?=[A-Z])|[_-]+", " ");
+            return char.ToUpperInvariant(name[0]) + name.Substring(1);
+        }
+
+        internal static string NormalizeRoleName(string text, string key, string role)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            string name = string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            return name.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                string.Equals(name, role, StringComparison.OrdinalIgnoreCase) ? null : name;
         }
 
         internal static void Shutdown()

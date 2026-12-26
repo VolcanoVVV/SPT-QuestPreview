@@ -11,7 +11,7 @@ namespace ObjectsPreview.UI
         {
             if (preview == null || preview.GameModes.Count == 0)
             {
-                return "任意模式";
+                return UiText.AnyMode;
             }
 
             return string.Join(
@@ -37,8 +37,8 @@ namespace ObjectsPreview.UI
                 {
                     continue;
                 }
-                string scope = placement.IsTeamPlacement ? "队内名次" : "对局名次";
-                yield return scope + "：" + DescribePlacement(placement);
+                string scope = placement.IsTeamPlacement ? UiText.TeamPlace : UiText.MatchPlace;
+                yield return scope + UiText.Colon + DescribePlacement(placement);
             }
         }
 
@@ -48,17 +48,17 @@ namespace ObjectsPreview.UI
             switch (placement.CompareMethod)
             {
                 case "Less":
-                    return "高于第 " + value + " 名";
+                    return UiText.Above + value + UiText.PlaceEnd;
                 case "LessOrEqual":
-                    return "第 " + value + " 名或更高";
+                    return UiText.Rank + value + UiText.OrBetter;
                 case "More":
-                    return "低于第 " + value + " 名";
+                    return UiText.Below + value + UiText.PlaceEnd;
                 case "MoreOrEqual":
-                    return "第 " + value + " 名或更低";
+                    return UiText.Rank + value + UiText.OrWorse;
                 case "NotEqual":
-                    return "不是第 " + value + " 名";
+                    return UiText.NotRank + value + UiText.PlaceEnd;
                 default:
-                    return value == 1 ? "第 1 名（胜利）" : "第 " + value + " 名";
+                    return value == 1 ? UiText.Victory : UiText.Rank + value + UiText.PlaceEnd;
             }
         }
 
@@ -66,11 +66,11 @@ namespace ObjectsPreview.UI
         {
             switch (mode)
             {
-                case "TeamFight": return "团队战";
-                case "BlastGang": return "爆破模式";
-                case "CheckPoint": return "据点争夺";
-                case "LastHero": return "孤胆英雄";
-                default: return string.IsNullOrEmpty(mode) ? "未知模式" : mode;
+                case "TeamFight": return UiText.TeamFight;
+                case "BlastGang": return UiText.BlastGang;
+                case "CheckPoint": return UiText.CheckPoint;
+                case "LastHero": return UiText.LastHero;
+                default: return string.IsNullOrEmpty(mode) ? UiText.UnknownMode : mode;
             }
         }
     }

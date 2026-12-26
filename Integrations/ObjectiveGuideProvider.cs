@@ -55,9 +55,8 @@ namespace ObjectsPreview.Integrations
             {
                 return;
             }
-            model.Description = match.ReplaceOriginal || string.IsNullOrWhiteSpace(model.Description)
-                ? guideText
-                : model.Description.TrimEnd() + "\n\n" + guideText;
+            model.Guide = guideText;
+            model.GuideReplacesDescription = match.ReplaceOriginal;
         }
 
         private static string BuildGuideText(ObjectiveGuideEntry entry)
@@ -73,7 +72,7 @@ namespace ObjectsPreview.Integrations
             }
             if (entry.Steps.Count > 0)
             {
-                lines.Add("操作步骤：");
+                lines.Add(UiText.Steps);
                 for (int i = 0; i < entry.Steps.Count; i++)
                 {
                     lines.Add((i + 1) + ". " + entry.Steps[i]);

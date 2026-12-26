@@ -9,6 +9,7 @@ namespace ObjectsPreview.Server;
 public sealed class ObjectsPreviewStaticRouter : StaticRouter
 {
     internal const string MetadataRoute = "/objects-preview/metadata";
+    internal const string MetadataDeltaRoute = "/objects-preview/metadata/delta";
 
     public ObjectsPreviewStaticRouter(
         JsonUtil jsonUtil,
@@ -18,7 +19,11 @@ public sealed class ObjectsPreviewStaticRouter : StaticRouter
             new RouteAction<EmptyRequestData>(
                 MetadataRoute,
                 (url, request, sessionId, output, cancellationToken) =>
-                    new ValueTask<string>(metadataService.BuildJson()))
+                    new ValueTask<string>(metadataService.BuildJson())),
+            new RouteAction<MetadataSyncRequest>(
+                MetadataDeltaRoute,
+                (url, request, sessionId, output, cancellationToken) =>
+                    new ValueTask<string>(metadataService.BuildIncrementalJson(request)))
         })
     {
     }

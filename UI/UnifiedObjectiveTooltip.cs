@@ -30,51 +30,16 @@ namespace ObjectsPreview.UI
         private const float HeaderHeight = 48f;
         private const float HorizontalPadding = 18f;
         private const float BottomPadding = 16f;
-        private const float FirRowHeight = 30f;
-        private const float StatusRowHeight = 30f;
         private const float ThumbnailStripHeight = 116f;
-        internal const string FirRequirementToken = "{OBJECTS_PREVIEW_FIR_REQUIREMENT}";
-        private const string StatusEffectTokenPrefix = "{OBJECTS_PREVIEW_STATUS_EFFECT:";
-        private const string StatusBuffTokenPrefix = "{OBJECTS_PREVIEW_STATUS_BUFF:";
-        private const string StatusTimeTokenPrefix = "{OBJECTS_PREVIEW_STATUS_TIME:";
         private static GameObject _current;
 
-        private enum StructuredStatusKind
-        {
-            Effect,
-            Buff,
-            Time
-        }
-
-        private sealed class StructuredStatusRow
-        {
-            internal StructuredStatusKind Kind;
-            internal string Id;
-            internal string DisplayText;
-        }
-
-        internal static string BuildStatusEffectToken(string effectId)
-        {
-            return StatusEffectTokenPrefix + effectId + "}";
-        }
-
-        internal static string BuildStatusBuffToken(string buffId)
-        {
-            return StatusBuffTokenPrefix + buffId + "}";
-        }
-
-        internal static string BuildStatusTimeToken(string displayText)
-        {
-            return StatusTimeTokenPrefix + displayText + "}";
-        }
-
-        internal static void Show(string content, RectTransform anchor, TMP_Text styleSource)
+        internal static void Show(TooltipContent content, RectTransform anchor, TMP_Text styleSource)
         {
             Show(content, anchor, styleSource, null);
         }
 
         internal static void Show(
-            string content,
+            TooltipContent content,
             RectTransform anchor,
             TMP_Text styleSource,
             IList<ObjectiveTooltipVisualPage> suppliedVisualPages)
@@ -83,14 +48,14 @@ namespace ObjectsPreview.UI
         }
 
         internal static void Show(
-            string content,
+            TooltipContent content,
             RectTransform anchor,
             TMP_Text styleSource,
             IList<ObjectiveTooltipVisualPage> suppliedVisualPages,
             bool showThumbnailStrip)
         {
             Hide();
-            if (string.IsNullOrWhiteSpace(content) || anchor == null)
+            if (content == null || anchor == null)
             {
                 return;
             }
@@ -101,19 +66,7 @@ namespace ObjectsPreview.UI
                 return;
             }
 
-            bool showFirRequirement = content.IndexOf(
-                FirRequirementToken,
-                StringComparison.Ordinal) >= 0;
-            content = content
-                .Replace("\r\n" + FirRequirementToken, string.Empty)
-                .Replace("\n" + FirRequirementToken, string.Empty)
-                .Replace(FirRequirementToken, string.Empty);
-            List<StructuredStatusRow> statusRows = ExtractStatusRows(ref content);
-            SplitContent(
-                content.Trim(),
-                statusRows.Count > 0,
-                out string titleText,
-                out string bodyText);
+            string titleText = content.Title;
             Sprite previewSprite = ResolvePreviewSprite(anchor);
             var visualPages = new List<ObjectiveTooltipVisualPage>();
             if (suppliedVisualPages != null)
@@ -122,7 +75,7 @@ namespace ObjectsPreview.UI
                 {
                     ObjectiveTooltipVisualPage page = suppliedVisualPages[i];
                     if (page != null && (page.Sprite != null || !string.IsNullOrEmpty(page.TemplateId) ||
-                        (page.MapArea != null && page.MapLayer != null && page.MapLayer.Sprite != null)))
+                        (page.MapArea != null && page.MapLayer != null && page.MapLayer.CanRender)))
                     {
                         visualPages.Add(page);
                     }
@@ -137,125 +90,49 @@ namespace ObjectsPreview.UI
                 }
             }
             Sprite firSprite = null;
-            if (showFirRequirement)
+            if (content.FoundInRaid)
             {
                 FirIconResolver.TryGetSprite(out firSprite);
             }
             bool hasVisual = previewSprite != null || visualPages.Count > 0;
             bool itemCarousel = showThumbnailStrip && visualPages.Count > 1 &&
                 visualPages.TrueForAll(page => !string.IsNullOrEmpty(page.TemplateId));
-            float thumbnailHeight = itemCarousel ? ThumbnailStripHeight : 0f;
-            float contentLeft = hasVisual ? VisualWidth + 28f : HorizontalPadding;
             Vector2 available = TooltipFrame.Available(canvas);
+            bool maps = visualPages.Count > 0 && visualPages.TrueForAll(p => p.MapArea != null);
+            bool points = maps && visualPages.Exists(p => p.MapArea.Kind == ObjectiveAreaKind.LocationPoint ||
+                p.MapArea.Kind == ObjectiveAreaKind.ExtractionPoint);
+            var mode = TooltipLayout.MapMode(maps && content.Groups.Count == 0, maps && !points, points, ObjectiveCellInput.Expanded,
+                Settings.Overview, available.x, available.y);
+            bool wide = mode != MapPresentation.Inline;
+            float visualWidth = maps ? 242f : VisualWidth;
+            float contentLeft = hasVisual && !wide ? visualWidth + 28f : HorizontalPadding;
             float width = TooltipLayout.Width(available.x, hasVisual ? 496f : 340f);
+            if (wide) width = Mathf.Min(available.x, mode == MapPresentation.Overview ? 900f : 800f);
+            float mapHeight = wide ? Mathf.Clamp(available.y * 0.4f, 190f, 332f) : 0f;
             float bodyWidth = width - contentLeft - HorizontalPadding;
             _current = TooltipFrame.Create("ObjectsPreview.UnifiedTooltip", canvas);
             var panel = (RectTransform)_current.transform;
             TMP_FontAsset font = styleSource != null ? styleSource.font : null;
-            RectTransform contentRoot = CreateRect("Content", panel);
-            if (showFirRequirement)
-            {
-                RectTransform firRow = CreateRect("FirRequirement", contentRoot);
-                firRow.anchorMin = new Vector2(0f, 1f);
-                firRow.anchorMax = new Vector2(1f, 1f);
-                firRow.pivot = new Vector2(0.5f, 1f);
-                firRow.offsetMin = new Vector2(0f, -FirRowHeight);
-                firRow.offsetMax = Vector2.zero;
-
-                TMP_Text firText = CreateText(
-                    "FirText",
-                    firRow,
-                    font,
-                    TextAlignmentOptions.MidlineLeft,
-                    17f,
-                    new Color(0.90f, 0.90f, 0.87f));
-                firText.rectTransform.anchorMin = Vector2.zero;
-                firText.rectTransform.anchorMax = Vector2.one;
-                firText.rectTransform.offsetMin = Vector2.zero;
-                firText.rectTransform.offsetMax = new Vector2(-28f, 0f);
-                firText.text = "战局中发现物";
-
-                if (firSprite != null)
-                {
-                    Image firDetailIcon = CreateImage("FirDetailIcon", firRow);
-                    firDetailIcon.rectTransform.anchorMin = new Vector2(0f, 0.5f);
-                    firDetailIcon.rectTransform.anchorMax = new Vector2(0f, 0.5f);
-                    firDetailIcon.rectTransform.pivot = new Vector2(0f, 0.5f);
-                    firDetailIcon.rectTransform.sizeDelta = new Vector2(22f, 22f);
-                    firDetailIcon.rectTransform.anchoredPosition = new Vector2(116f, 0f);
-                    firDetailIcon.sprite = firSprite;
-                    firDetailIcon.color = Color.white;
-                    firDetailIcon.preserveAspect = true;
-                }
-            }
-
-            float completedRowsHeight = showFirRequirement ? FirRowHeight : 0f;
-            for (int statusIndex = 0; statusIndex < statusRows.Count; statusIndex++)
-            {
-                StructuredStatusRow descriptor = statusRows[statusIndex];
-                RectTransform statusRow = CreateRect("Status." + descriptor.Kind, contentRoot);
-                statusRow.anchorMin = new Vector2(0f, 1f);
-                statusRow.anchorMax = new Vector2(1f, 1f);
-                statusRow.pivot = new Vector2(0.5f, 1f);
-                statusRow.offsetMax = new Vector2(0f, -completedRowsHeight);
-
-                TMP_Text statusText = CreateText(
-                    "StatusText",
-                    statusRow,
-                    font,
-                    TextAlignmentOptions.MidlineLeft,
-                    17f,
-                    new Color(0.90f, 0.90f, 0.87f));
-                statusText.rectTransform.anchorMin = Vector2.zero;
-                statusText.rectTransform.anchorMax = Vector2.one;
-                statusText.rectTransform.offsetMin = Vector2.zero;
-                statusText.rectTransform.offsetMax = new Vector2(-30f, 0f);
-                statusText.text = descriptor.DisplayText;
-                float rowHeight = Mathf.Max(StatusRowHeight, TooltipFrame.Measure(statusText, bodyWidth - 30f));
-                statusRow.offsetMin = new Vector2(0f, -completedRowsHeight - rowHeight);
-
-                if (TryResolveStatusRowSprite(
-                    descriptor,
-                    previewSprite,
-                    out Sprite statusSprite))
-                {
-                    Image effectIcon = CreateImage("NativeEffectIcon", statusRow);
-                    effectIcon.rectTransform.anchorMin = new Vector2(0f, 0.5f);
-                    effectIcon.rectTransform.anchorMax = new Vector2(0f, 0.5f);
-                    effectIcon.rectTransform.pivot = new Vector2(0f, 0.5f);
-                    effectIcon.rectTransform.sizeDelta = new Vector2(24f, 24f);
-                    float textWidth = statusText.GetPreferredValues(statusText.text).x;
-                    effectIcon.rectTransform.anchoredPosition = new Vector2(Mathf.Min(textWidth + 7f, bodyWidth - 24f), 0f);
-                    effectIcon.sprite = statusSprite;
-                    effectIcon.color = Color.white;
-                    effectIcon.preserveAspect = true;
-                }
-
-                completedRowsHeight += rowHeight;
-            }
-
-            float contentHeight = completedRowsHeight;
-            if (!string.IsNullOrEmpty(bodyText))
-            {
-                TMP_Text body = CreateText("Text", contentRoot, font, TextAlignmentOptions.TopLeft,
-                    17f, new Color(0.90f, 0.90f, 0.87f));
-                body.text = bodyText;
-                body.rectTransform.anchorMin = Vector2.zero;
-                body.rectTransform.anchorMax = Vector2.one;
-                body.rectTransform.offsetMin = Vector2.zero;
-                body.rectTransform.offsetMax = new Vector2(0f, -completedRowsHeight);
-                contentHeight += TooltipFrame.Measure(body, bodyWidth);
-            }
-            float top = HeaderHeight + 10f;
+            Image itemPreview = null;
+            TMP_Text visualCounter = null;
+            TMP_Text title = null;
+            var strips = new TooltipStrips();
+            strips.Register(itemCarousel, ThumbnailStripHeight,
+                offset => CreateThumbnailStrip(panel, font, visualPages, contentLeft, itemPreview, title, visualCounter, offset, null));
+            strips.Register(content.Groups.Count > 0, ThumbnailStripHeight,
+                offset => CreateThumbnailStrip(panel, font, null, contentLeft, null, null, null, offset, content.Groups));
+            float thumbnailHeight = strips.Height;
+            var body = TooltipBody.Create(panel, content, font, bodyWidth);
+            float contentHeight = body.Height;
+            float top = HeaderHeight + 10f + (wide ? mapHeight + 10f : 0f);
             float bottom = BottomPadding + thumbnailHeight;
-            float minimum = visualPages.Exists(page => page.MapArea != null) ? 300f : MinimumHeight + thumbnailHeight;
+            float minimum = wide ? top + 88f :
+                Mathf.Max(visualPages.Exists(page => page.MapArea != null) ? 300f : 0f, MinimumHeight + thumbnailHeight);
             float height = TooltipLayout.Height(Mathf.Min(MaximumHeight, top + bottom + contentHeight),
                 available.y, minimum);
             TooltipFrame.Size(panel, canvas, width, height);
-            TooltipFrame.Clip(panel, contentRoot, contentHeight, contentLeft, HorizontalPadding, top, bottom);
+            body.Mount(panel, contentLeft, HorizontalPadding, top, bottom);
             var visualObjects = new List<GameObject>();
-            TMP_Text visualCounter = null;
-            Image itemPreview = null;
             if (hasVisual)
             {
                 RectTransform visualRoot = CreateRect("Visual", panel);
@@ -263,7 +140,16 @@ namespace ObjectsPreview.UI
                 visualRoot.anchorMax = new Vector2(0f, 1f);
                 visualRoot.pivot = new Vector2(0f, 0.5f);
                 visualRoot.anchoredPosition = new Vector2(12f, 0f);
-                visualRoot.sizeDelta = new Vector2(VisualWidth, -24f);
+                visualRoot.sizeDelta = new Vector2(visualWidth, -24f);
+                if (wide)
+                {
+                    visualRoot.anchorMin = new Vector2(0f, 1f);
+                    visualRoot.anchorMax = new Vector2(1f, 1f);
+                    visualRoot.pivot = new Vector2(0.5f, 1f);
+                    visualRoot.anchoredPosition = new Vector2(0f, -HeaderHeight - 8f);
+                    visualRoot.sizeDelta = new Vector2(-HorizontalPadding * 2f, mapHeight);
+                    visualWidth = width - 2f * HorizontalPadding;
+                }
 
                 int pageCount = itemCarousel ? 1 : visualPages.Count > 0 ? visualPages.Count : 1;
                 for (int i = 0; i < pageCount; i++)
@@ -271,8 +157,8 @@ namespace ObjectsPreview.UI
                     ObjectiveTooltipVisualPage page = visualPages.Count > 0 ? visualPages[i] : null;
                     if (page != null && page.MapArea != null)
                     {
-                        GameObject map = AreaMapPreviewFactory.Build(visualRoot, page.MapArea, font,
-                            page.MapLayer, VisualWidth - 16f, height - 96f);
+                        GameObject map = MapTooltipPage.Create(visualRoot, page, font, mode,
+                            visualWidth, wide ? mapHeight : height - 24f, i == 0);
                         if (map != null)
                         {
                             map.SetActive(i == 0);
@@ -334,7 +220,7 @@ namespace ObjectsPreview.UI
             titleViewport.offsetMin = new Vector2(contentLeft, -HeaderHeight);
             titleViewport.offsetMax = new Vector2(-HorizontalPadding, 0f);
 
-            TMP_Text title = CreateText(
+            title = CreateText(
                 "Title",
                 titleViewport,
                 font,
@@ -351,16 +237,14 @@ namespace ObjectsPreview.UI
             ScrollingTitle.Attach(title, titleViewport);
             if (visualObjects.Count > 1)
             {
-                _current.AddComponent<ObjectiveTooltipVisualRotator>().Initialize(
+                (_current.GetComponent<ObjectiveTooltipVisualRotator>() ??
+                    _current.AddComponent<ObjectiveTooltipVisualRotator>()).Initialize(
                     visualObjects,
                     visualPages,
                     title,
                     visualCounter);
             }
-            if (itemCarousel)
-            {
-                CreateThumbnailStrip(panel, font, visualPages, contentLeft, itemPreview, title, visualCounter);
-            }
+            strips.Mount();
 
             Image divider = CreateImage("Divider", panel);
             divider.color = new Color(0.52f, 0.50f, 0.42f, 0.7f);
@@ -375,14 +259,14 @@ namespace ObjectsPreview.UI
             RectTransform panel,
             TMP_FontAsset font,
             IList<ObjectiveTooltipVisualPage> pages,
-            float contentLeft, Image preview, TMP_Text title, TMP_Text counter)
+            float contentLeft, Image preview, TMP_Text title, TMP_Text counter, float offset, List<TooltipGroup> groups)
         {
             RectTransform strip = CreateRect("ThumbnailStrip", panel);
             strip.anchorMin = new Vector2(0f, 0f);
             strip.anchorMax = new Vector2(1f, 0f);
             strip.pivot = new Vector2(0.5f, 0f);
-            strip.offsetMin = new Vector2(contentLeft, 10f);
-            strip.offsetMax = new Vector2(-HorizontalPadding, ThumbnailStripHeight - 8f);
+            strip.offsetMin = new Vector2(contentLeft, offset + 10f);
+            strip.offsetMax = new Vector2(-HorizontalPadding, offset + ThumbnailStripHeight - 8f);
 
             TMP_Text label = CreateText(
                 "ThumbnailLabel",
@@ -396,7 +280,13 @@ namespace ObjectsPreview.UI
             label.rectTransform.pivot = new Vector2(0.5f, 1f);
             label.rectTransform.offsetMin = new Vector2(0f, -22f);
             label.rectTransform.offsetMax = Vector2.zero;
-            label.text = "任选物品（数量合计）";
+            label.text = UiText.Combine;
+            label.rectTransform.offsetMax = new Vector2(-64f, 0);
+            label.enableAutoSizing = true;
+            label.fontSizeMin = 11;
+            label.fontSizeMax = 14;
+            label.enableWordWrapping = false;
+            label.overflowMode = TextOverflowModes.Ellipsis;
 
             TMP_Text range = CreateText(
                 "ThumbnailRange",
@@ -448,9 +338,16 @@ namespace ObjectsPreview.UI
                 icons.Add(icon);
                 names.Add(name);
             }
-            if (preview != null)
-                _current.AddComponent<ItemTooltipCarousel>().Initialize(
-                    pages, icons, names, preview, title, counter, range);
+            if (groups != null)
+            {
+                strip.gameObject.AddComponent<ItemTooltipCarousel>().InitializeGroups(groups, icons, names, label, range);
+            }
+            else if (preview != null)
+            {
+                ItemTooltipCarousel carousel = _current.GetComponent<ItemTooltipCarousel>() ??
+                    _current.AddComponent<ItemTooltipCarousel>();
+                carousel.Initialize(pages, icons, names, preview, title, counter, range);
+            }
         }
 
         internal static void Hide()
@@ -463,131 +360,12 @@ namespace ObjectsPreview.UI
             GameObject old = _current;
             _current = null;
             old.SetActive(false);
-            UnityEngine.Object.Destroy(old);
+            TooltipFrame.Release(old);
         }
 
         internal static void Shutdown()
         {
             Hide();
-        }
-
-        private static void SplitContent(
-            string content,
-            bool singleLineIsTitle,
-            out string title,
-            out string body)
-        {
-            int newline = content.IndexOf('\n');
-            if (newline < 0)
-            {
-                title = singleLineIsTitle ? content : "任务目标";
-                body = singleLineIsTitle ? string.Empty : content;
-                return;
-            }
-
-            title = content.Substring(0, newline).Trim();
-            body = content.Substring(newline + 1).Trim();
-            if (string.IsNullOrEmpty(title))
-            {
-                title = "任务目标";
-            }
-        }
-
-        private static List<StructuredStatusRow> ExtractStatusRows(ref string content)
-        {
-            var rows = new List<StructuredStatusRow>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            string[] lines = content.Replace("\r", string.Empty).Split('\n');
-            var retained = new List<string>(lines.Length);
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string trimmed = lines[i].Trim();
-                if (TryParseStatusRow(trimmed, out StructuredStatusRow row))
-                {
-                    string key = row.Kind + "|" + row.Id;
-                    if (seen.Add(key))
-                    {
-                        rows.Add(row);
-                    }
-                    continue;
-                }
-
-                retained.Add(lines[i]);
-            }
-
-            content = string.Join("\n", retained.ToArray());
-            return rows;
-        }
-
-        private static bool TryParseStatusRow(
-            string line,
-            out StructuredStatusRow row)
-        {
-            row = null;
-            if (TryReadToken(line, StatusEffectTokenPrefix, out string effectId))
-            {
-                row = new StructuredStatusRow
-                {
-                    Kind = StructuredStatusKind.Effect,
-                    Id = effectId,
-                    DisplayText = "自身状态：" + StatusObjectiveFormatter.LocalizeEffect(effectId)
-                };
-                return true;
-            }
-            if (TryReadToken(line, StatusBuffTokenPrefix, out string buffId))
-            {
-                row = new StructuredStatusRow
-                {
-                    Kind = StructuredStatusKind.Buff,
-                    Id = buffId,
-                    DisplayText = "所需增益：" + StatusObjectiveFormatter.LocalizeBuff(buffId)
-                };
-                return true;
-            }
-            if (TryReadToken(line, StatusTimeTokenPrefix, out string timeText))
-            {
-                row = new StructuredStatusRow
-                {
-                    Kind = StructuredStatusKind.Time,
-                    Id = timeText,
-                    DisplayText = timeText
-                };
-                return true;
-            }
-            return false;
-        }
-
-        private static bool TryReadToken(string line, string prefix, out string value)
-        {
-            value = null;
-            if (!line.StartsWith(prefix, StringComparison.Ordinal) ||
-                !line.EndsWith("}", StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            value = line.Substring(prefix.Length, line.Length - prefix.Length - 1);
-            return !string.IsNullOrEmpty(value);
-        }
-
-        private static bool TryResolveStatusRowSprite(
-            StructuredStatusRow row,
-            Sprite timeFallback,
-            out Sprite sprite)
-        {
-            switch (row.Kind)
-            {
-                case StructuredStatusKind.Effect:
-                    return HealthEffectIconResolver.TryGetSprite(row.Id, out sprite);
-                case StructuredStatusKind.Buff:
-                    return HealthEffectIconResolver.TryGetBuffSprite(row.Id, out sprite);
-                case StructuredStatusKind.Time:
-                    sprite = timeFallback;
-                    return sprite != null;
-                default:
-                    sprite = null;
-                    return false;
-            }
         }
 
         private static TMP_Text CreateText(
@@ -664,7 +442,7 @@ namespace ObjectsPreview.UI
 
     }
 
-    internal sealed class ObjectiveTooltipVisualRotator : MonoBehaviour
+    internal sealed class ObjectiveTooltipVisualRotator : MonoBehaviour, ITooltipRuntimeTick, ITooltipPooledView
     {
 #if IL2CPP
         public ObjectiveTooltipVisualRotator(System.IntPtr pointer) : base(pointer) { }
@@ -677,12 +455,22 @@ namespace ObjectsPreview.UI
         private int _index;
         private float _nextRotation;
 
+        public void ResetForReuse()
+        {
+            _objects.Clear();
+            _pages.Clear();
+            _title = _counter = null;
+            _index = 0;
+            _nextRotation = 0;
+        }
+
         internal void Initialize(
             IList<GameObject> objects,
             IList<ObjectiveTooltipVisualPage> pages,
             TMP_Text title,
             TMP_Text counter)
         {
+            ResetForReuse();
             _objects.AddRange(objects);
             if (pages != null)
             {
@@ -693,14 +481,23 @@ namespace ObjectsPreview.UI
             _nextRotation = Time.unscaledTime + Settings.ItemRotationInterval;
         }
 
-        private void Update()
+        private void OnEnable() => TooltipRuntimeScheduler.Register(this);
+
+        private void OnDisable()
         {
-            if (_objects.Count <= 1 || Time.unscaledTime < _nextRotation)
+            TooltipRuntimeScheduler.Unregister(this);
+            ResetForReuse();
+        }
+
+        public void TickRuntime()
+        {
+            int step = ObjectiveCellInput.PageStep;
+            if (_objects.Count <= 1 || (step == 0 && (!ObjectiveCellInput.AutoRotate || Time.unscaledTime < _nextRotation)))
             {
                 return;
             }
             _objects[_index].SetActive(false);
-            _index = (_index + 1) % _objects.Count;
+            _index = HoverState.NextPage(_index, _objects.Count, step);
             _objects[_index].SetActive(true);
             if (_title != null && _index < _pages.Count &&
                 !string.IsNullOrEmpty(_pages[_index].Title))

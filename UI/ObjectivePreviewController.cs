@@ -44,7 +44,9 @@ namespace ObjectsPreview.UI
 
         private static readonly HashSet<ObjectivePreviewController> Instances = new HashSet<ObjectivePreviewController>();
 
-        private QuestObjectiveView _view;
+        private Component _view;
+        private TMP_Text _description;
+        private Image _sourceIcon;
         private Quest _quest;
         private Condition _condition;
         private QuestController _questController;
@@ -128,7 +130,8 @@ namespace ObjectsPreview.UI
             {
                 controller = view.gameObject.AddComponent<ObjectivePreviewController>();
             }
-            controller.Bind(view, quest, condition, questController, itemController);
+            ObjectiveRuntimeScheduler.Register(controller);
+            controller.Bind(view, quest, condition, questController, itemController, view._description, view._icon);
         }
 
         internal static void Release(QuestObjectiveView view)
@@ -153,7 +156,7 @@ namespace ObjectsPreview.UI
                         controller._quest,
                         controller._condition,
                         controller._questController,
-                        controller._itemController);
+                        controller._itemController, controller._description, controller._sourceIcon);
                 }
             }
         }
@@ -171,11 +174,14 @@ namespace ObjectsPreview.UI
             Instances.Clear();
         }
 
-        private void ReleaseBinding()
+        internal void ReleaseBinding()
         {
             Instances.Remove(this);
+            ObjectiveRuntimeScheduler.Unregister(this);
             ResetPresentation();
             _view = null;
+            _description = null;
+            _sourceIcon = null;
             _quest = null;
             _condition = null;
             _questController = null;
@@ -186,11 +192,22 @@ namespace ObjectsPreview.UI
         {
             // Unity can destroy a scene without calling QuestObjectiveView.Close.
             Instances.Remove(this);
+            ObjectiveRuntimeScheduler.Unregister(this);
             _bindVersion++;
             _itemRenderer?.UnsubscribeInventoryEvents();
         }
 
-        private void Update() => _active?.Tick();
+        private void OnEnable()
+        {
+            ObjectiveRuntimeScheduler.Register(this);
+        }
+
+        private void OnDisable()
+        {
+            ObjectiveRuntimeScheduler.Unregister(this);
+        }
+
+        internal void TickScheduled() => _active?.Tick();
 
         private Renderer SelectRenderer(ObjectivePreviewKind kind)
         {
@@ -210,28 +227,42 @@ namespace ObjectsPreview.UI
             }
         }
 
-        private void Bind(
-            QuestObjectiveView view,
+        internal bool HasPreview => _hostIcon != null && _hostIcon.gameObject.activeInHierarchy;
+
+        internal void Bind(
+            Component view,
             Quest quest,
             Condition condition,
             QuestController questController,
-            ItemController itemController)
+            ItemController itemController,
+            TMP_Text description, Image sourceIcon)
         {
             ResetPresentation();
+            _description = description;
+            _sourceIcon = sourceIcon;
             Instances.Add(this);
             _view = view;
             _quest = quest;
             _condition = condition;
             _questController = questController;
             _itemController = itemController;
-            if (!Settings.Enabled || _view == null || _view._icon == null)
+            if (!Settings.Enabled || _view == null || (view is QuestObjectiveView && sourceIcon == null))
             {
                 return;
             }
 
             _model = ObjectiveClassifier.Classify(quest, condition);
             ObjectiveGuideProvider.Apply(_model);
-            _hostIcon = EnsurePreviewHost(_view._icon);
+            if (sourceIcon == null)
+            {
+                // Story rows lack a regular icon. Restrict their independent slot to
+                // actionable objectives. Native text owns dialogue and chapter progress.
+                if (_model.Kind != ObjectivePreviewKind.Item && _model.Kind != ObjectivePreviewKind.Map &&
+                    _model.Kind != ObjectivePreviewKind.WeaponAssembly && _model.Kind != ObjectivePreviewKind.Kill &&
+                    _model.Kind != ObjectivePreviewKind.Shot && _model.Kind != ObjectivePreviewKind.Action) return;
+                _hostIcon = GetComponent<Image>();
+            }
+            else _hostIcon = EnsurePreviewHost(sourceIcon);
             if (_hostIcon == null)
             {
                 return;
@@ -254,6 +285,7 @@ namespace ObjectsPreview.UI
         {
             _bindVersion++;
             _active?.Reset();
+            if (_active != _itemRenderer) _itemRenderer?.UnsubscribeInventoryEvents();
             if (_locationRenderer != _active) _locationRenderer?.Reset();
             _active = null;
             if (_input != null)
