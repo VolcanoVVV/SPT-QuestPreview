@@ -1,4 +1,4 @@
-# Volcano-ObjectsPreview
+# Volcano-QuestPreview
 
 面向 SPT 任务界面的目标预览 Mod。当前版本为 **1.0.0**。主分支和解决方案默认构建 **SPT 5.0 BE IL2CPP（EFT 48982）**。客户端与服务端需对应同一游戏版本。
 
@@ -24,7 +24,7 @@ SPT_Runtime/user/mods/Volcano-ObjectsPreview/
 3. 删除旧版 `BepInEx/plugins/ObjectsPreview` 文件夹或散装的 `BepInEx/plugins/ObjectsPreview.dll`，避免重复加载。
 4. 启动服务端，再启动客户端。
 
-客户端是主要组件。服务端伴随组件提供最终任务地图和第三方区域元数据；缺少服务端组件时客户端仍可运行，但部分第三方任务的局外地图信息会减少。
+客户端插件名为 `Volcano-QuestPreview`，为兼容覆盖安装，DLL 和目录名仍为 `Volcano-ObjectsPreview`。服务端伴随组件提供最终任务地图和第三方区域元数据；缺少服务端组件时客户端仍可运行，但部分第三方任务的局外地图信息会减少。
 
 地图跳转、楼层选择和区域覆盖需要安装 Dynamic Maps。未安装时其他 Tooltip、物品和条件预览仍可使用。
 
@@ -42,9 +42,9 @@ SPT_Runtime/user/mods/Volcano-ObjectsPreview/
 
 ## F12 设置
 
-F12 的标题、分组、选项和说明，以及目标提示框、物品预览、枪匠、剧情和地图联动文案均跟随游戏语言。中文显示“火山家的任务目标预览”，英文显示 “Volcano's Quest Preview”。暂未翻译的语言使用英文。切换语言共用一套数值。切换时会关闭当前提示框，重新悬浮即可显示新语言。游戏原文与物品名使用游戏提供的翻译，玩家攻略和第三方自定义文本按原文显示。
+F12 的标题、分组、选项和说明，以及目标提示框、物品预览、枪匠、剧情和地图联动文案均跟随游戏语言。中文显示“火山家的任务目标预览”，英文显示 “Volcano-QuestPreview”。暂未翻译的语言使用英文。切换语言共用一套数值。切换时会关闭当前提示框，重新悬浮即可显示新语言。游戏原文与物品名使用游戏提供的翻译，玩家攻略和第三方自定义文本按原文显示。
 
-首次加载时，若 `BepInEx/config/com.volcano.objectpreview.cfg` 不存在，插件会复制同目录中的 `com.volcano.objects-preview.cfg` 并读取设置。原文件保留。原来的“物品格大小”继续控制普通商人任务，剧情物品格独立设置。
+首次加载时，若 `BepInEx/config/com.volcano.questpreview.cfg` 不存在，插件优先导入同目录的 `com.volcano.objectpreview.cfg`，找不到时再导入 `com.volcano.objects-preview.cfg`。保留旧文件，已有新配置不会被覆盖。原来的“物品格大小”继续控制普通商人任务，剧情物品格独立设置。
 
 | 分组 | 选项 | 默认值 | 作用 |
 | --- | --- | ---: | --- |

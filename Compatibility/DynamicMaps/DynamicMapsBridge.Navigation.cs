@@ -337,7 +337,8 @@ namespace ObjectsPreview.Integrations
             try
             {
                 if (_returnButtonObject != null)
-                    SetReturnLabel(_returnButtonObject.GetComponent<DefaultUIButton>());
+                    SetReturnLabel(_returnButtonObject.GetComponent<DefaultUIButton>(),
+                        _returnButtonObject.GetComponent<MapReturnButtonLifetime>() != null);
                 if (_areaCycleButtonObject != null && _activeAreaOverlaySession != null)
                     SetCycleLabel(_areaCycleButtonObject.GetComponent<DefaultUIButton>());
             }
@@ -347,10 +348,61 @@ namespace ObjectsPreview.Integrations
             }
         }
 
-        private static void SetReturnLabel(DefaultUIButton button)
+        // Only the cloned controls belong to this row. Never join or resize the native tab strip.
+        private sealed class MapButtonLayout
+        {
+            internal const int FontSize = 20;
+            private const float Width = 210f;
+            private const float Height = 40f;
+            private const float Gap = 10f;
+            private readonly RectTransform _source, _host, _button;
+            private readonly bool _cycle;
+
+            internal MapButtonLayout(DefaultUIButton source, GameObject clone, bool cycle)
+            {
+                _source = source.GetComponent<RectTransform>();
+                _button = clone.GetComponent<RectTransform>();
+                _host = clone.transform.parent.GetComponent<RectTransform>();
+                _cycle = cycle;
+                var layout = clone.GetComponent<UnityEngine.UI.LayoutElement>() ??
+                    clone.AddComponent<UnityEngine.UI.LayoutElement>();
+                layout.ignoreLayout = true;
+                _button.anchorMin = _button.anchorMax = _button.pivot = Vector2.one;
+                _button.localScale = Vector3.one;
+                _button.sizeDelta = new Vector2(Width, Height);
+                Refresh();
+            }
+
+            // Coordinates relative to the inventory's top right. In a narrow viewport
+            // put the second action below the first, never back onto the native row.
+            internal static (float X, float Y) Position(float hostWidth, float backRight, float backBottom, bool cycle)
+            {
+                float x = Math.Min(-Gap, Math.Max(Width + Gap - hostWidth, backRight));
+                float y = Math.Min(-Height, backBottom) - Gap;
+                if (cycle)
+                {
+                    if (hostWidth + x >= 2 * (Width + Gap)) x -= Width + Gap;
+                    else y -= Height + Gap;
+                }
+                return (x, y);
+            }
+
+            internal void Refresh()
+            {
+                if (_source == null || _host == null || _button == null) return;
+                var back = _source.rect;
+                var bounds = _host.rect;
+                var corner = _host.InverseTransformPoint(_source.TransformPoint(new Vector3(back.xMax, back.yMin, 0f)));
+                var pos = Position(bounds.width, corner.x - bounds.xMax, corner.y - bounds.yMax, _cycle);
+                var target = new Vector2(pos.X, pos.Y);
+                if (_button.anchoredPosition != target) _button.anchoredPosition = target;
+            }
+        }
+
+        private static void SetReturnLabel(DefaultUIButton button, bool onMap = true)
         {
             if (button == null) return;
-            button.SetRawText(UiText.BackToQuest, button.HeaderSize > 0 ? button.HeaderSize : 24);
+            button.SetRawText(UiText.BackToQuest, onMap ? MapButtonLayout.FontSize : (button.HeaderSize > 0 ? button.HeaderSize : 24));
             button.SetTooltips(UiText.ReturnHint, string.Empty);
         }
 
@@ -369,11 +421,12 @@ namespace ObjectsPreview.Integrations
                 return;
             }
 
+            GameObject clone = null;
             try
             {
-                GameObject clone = UnityEngine.Object.Instantiate(
+                clone = UnityEngine.Object.Instantiate(
                     source.gameObject,
-                    source.transform.parent,
+                    screen.transform,
                     false);
                 clone.name = "ObjectsPreview.ReturnToQuest";
 
@@ -388,21 +441,15 @@ namespace ObjectsPreview.Integrations
                 SetReturnLabel(button);
                 button.OnClick.AddListener(ReturnToCapturedQuest);
 
-                RectTransform sourceRect = source.GetComponent<RectTransform>();
-                RectTransform returnRect = clone.GetComponent<RectTransform>();
-                if (sourceRect != null && returnRect != null)
-                {
-                    float offset = Mathf.Max(150f, sourceRect.rect.width + 24f);
-                    returnRect.anchoredPosition = sourceRect.anchoredPosition + new Vector2(-offset, 0f);
-                }
-
-                clone.AddComponent<MapReturnButtonLifetime>();
+                var layout = new MapButtonLayout(source, clone, false);
+                clone.AddComponent<MapReturnButtonLifetime>().Configure(layout);
                 clone.SetActive(true);
                 CacheReturnButtonTabState(screen);
                 _returnButtonObject = clone;
             }
             catch (Exception ex)
             {
+                if (clone != null) UnityEngine.Object.Destroy(clone);
                 ObjectsPreviewPlugin.LogWarning("Unable to create the map return button: " + ex);
             }
         }
@@ -431,7 +478,7 @@ namespace ObjectsPreview.Integrations
                     return;
                 }
                 button.OnClick.RemoveAllListeners();
-                SetReturnLabel(button);
+                SetReturnLabel(button, false);
                 button.OnClick.AddListener(ReturnToCapturedQuest);
 
                 RectTransform sourceRect = source.transform as RectTransform;
@@ -853,6 +900,8 @@ namespace ObjectsPreview.Integrations
 
         private sealed class MapReturnButtonLifetime : MonoBehaviour, IRuntimeComponentTick
         {
+            private MapButtonLayout _layout;
+            internal void Configure(MapButtonLayout layout) => _layout = layout;
 #if IL2CPP
             public MapReturnButtonLifetime(System.IntPtr pointer) : base(pointer) { }
 #endif
@@ -865,7 +914,9 @@ namespace ObjectsPreview.Integrations
                 if (!IsReturnButtonValid(gameObject))
                 {
                     UnityEngine.Object.Destroy(gameObject);
+                    return;
                 }
+                _layout?.Refresh();
             }
 
             private void OnDestroy()

@@ -20,8 +20,8 @@ namespace ObjectsPreview
     public sealed class ObjectsPreviewPlugin : BaseUnityPlugin
 #endif
     {
-        internal const string PluginGuid = "com.volcano.objectpreview";
-        internal const string PluginName = "Volcano's Quest Preview";
+        internal const string PluginGuid = "com.volcano.questpreview";
+        internal const string PluginName = "Volcano-QuestPreview";
         internal const string PluginVersion = "1.0.0";
 
         internal static ObjectsPreviewPlugin Instance { get; private set; }

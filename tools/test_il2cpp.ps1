@@ -30,7 +30,7 @@ try {
     $flags = [Reflection.BindingFlags]'Public,NonPublic,Static,Instance'
     $plugin = $client.GetType('ObjectsPreview.ObjectsPreviewPlugin',$true)
     Assert-Contract ($plugin.BaseType.FullName -eq 'BepInEx.Unity.IL2CPP.BasePlugin') 'BasePlugin entry'
-    Assert-Contract ($plugin.GetField('PluginGuid',$flags).GetRawConstantValue() -eq 'com.volcano.objectpreview') 'plugin identity'
+    Assert-Contract ($plugin.GetField('PluginGuid',$flags).GetRawConstantValue() -eq 'com.volcano.questpreview') 'plugin identity'
     $view = $eft.GetType('EFT.UI.QuestObjectiveView',$true)
     $show = $view.GetMethod('Show',$flags)
     $patch = $client.GetType('ObjectsPreview.Patches.QuestObjectiveViewShowPatch',$true).GetMethod('Postfix',$flags)
@@ -292,6 +292,17 @@ public sealed class PreviewTestDropdown {
     Assert-Contract ($null -eq $normalize.Invoke($null,@($key,$key,'bossBullyBlackDiv'))) 'reject echoed locale key'
     Assert-Contract ($role.GetMethod('FallbackRoleName',$flags).Invoke($null,@('bossStormtrooper')) -eq 'Stormtrooper') 'missing mod role fallback'
     $bridge = $client.GetType('ObjectsPreview.Integrations.DynamicMapsBridge',$true)
+    $buttonLayout = $bridge.GetNestedType('MapButtonLayout',$flags)
+    $position = $buttonLayout.GetMethod('Position',$flags)
+    foreach ($width in 320,460,1280,1920,3840) {
+        foreach ($bottom in -32,-60,-88) {
+            $back = $position.Invoke($null,@([float]$width,[float]-8,[float]$bottom,$false))
+            $next = $position.Invoke($null,@([float]$width,[float]-8,[float]$bottom,$true))
+            Assert-Contract ($back.Item2 -lt $bottom -and $next.Item2 -lt $bottom) "map actions below tabs $width/$bottom"
+            Assert-Contract ($next.Item1 - 210 -ge -$width -and $back.Item1 -le 0 -and
+                ($next.Item1 -le $back.Item1 - 210 -or $next.Item2 -le $back.Item2 - 40)) "map actions separated $width/$bottom"
+        }
+    }
     Assert-Contract ($client.GetType('ObjectsPreview.Settings',$true).GetProperty('FocusGlowEnabled',$flags).GetValue($null)) 'glow enabled by default'
     $pulse = $bridge.GetMethod('GlowAlpha',$flags)
     $peak = $pulse.Invoke($null,@([float]0))
@@ -439,8 +450,10 @@ public sealed class PreviewTestDropdown {
     $bepCore = [Reflection.Assembly]::LoadFrom((Join-Path $bep 'core/BepInEx.Core.dll'))
     $testFolder = Join-Path $project ("artifacts/menu-tests/" + [guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $testFolder)
-    $oldConfig = Join-Path $testFolder 'com.volcano.objects-preview.cfg'
-    $newConfig = Join-Path $testFolder 'com.volcano.objectpreview.cfg'
+    $legacyConfig = Join-Path $testFolder 'com.volcano.objects-preview.cfg'
+    $oldConfig = Join-Path $testFolder 'com.volcano.objectpreview.cfg'
+    Set-Content -LiteralPath $legacyConfig -Value @('[3. 界面]', '物品格大小 = 39')
+    $newConfig = Join-Path $testFolder 'com.volcano.questpreview.cfg'
     Set-Content -LiteralPath $oldConfig -Value @('[3. 界面]', '物品格大小 = 32','双击间隔 = 0.5','[2. 地图联动]','定位黄光 = false')
     $oldHash = (Get-FileHash $oldConfig).Hash
     $configType = $bepCore.GetType('BepInEx.Configuration.ConfigFile',$true)
@@ -456,7 +469,7 @@ public sealed class PreviewTestDropdown {
     $settingsType.GetField('StoryItemCellSize',$flags).GetValue($null).Value = [float]62
     $cfg.Save()
     $hash = (Get-FileHash $newConfig).Hash
-    Assert-Contract ($plugin.GetField('PluginName',$flags).GetRawConstantValue() -ceq "Volcano's Quest Preview") 'English plugin identity'
+    Assert-Contract ($plugin.GetField('PluginName',$flags).GetRawConstantValue() -ceq "Volcano-QuestPreview") 'English plugin identity'
     Assert-Contract ($hostSource.Contains('GetComponentInParent<EFT.UI.Quests.MainQuestTaskView>') -and $hostSource.Contains('Settings.CellSizeFor(')) 'nested and standalone story cells'
     Assert-Contract ($eft.GetType('EFT.LocalizationManager',$true).GetProperty('Culture',$flags).PropertyType -eq [string]) 'EFT menu locale source'
     $cmPath = Join-Path $bep 'plugins/sptushonka/ConfigurationManager/ConfigurationManager.dll'
@@ -469,7 +482,7 @@ public sealed class PreviewTestDropdown {
     foreach ($lang in 'ch','en','zh-CN','fr','zh_TW','en') {
         [void]$change.Invoke($null,@($lang))
         $zh = $lang -in 'ch','zh-CN','zh_TW'
-        $title = if ($zh) { '火山家的任务目标预览' } else { "Volcano's Quest Preview" }
+        $title = if ($zh) { '火山家的任务目标预览' } else { "Volcano-QuestPreview" }
         $expected = if ($zh) { '装备限制 ×2 + 击杀 + FutureModCondition' } else { 'Gear restrictions ×2 + Kill + FutureModCondition' }
         $localized = $describe.Invoke($null,(,[string[]]@('Equipment','Kills','Equipment','FutureModCondition')))
         Assert-Contract ($localized -ceq $expected) "cached condition labels $lang"
@@ -493,7 +506,8 @@ public sealed class PreviewTestDropdown {
             $display = if ($cmEntry) {
                 [Activator]::CreateInstance($cmEntry,$flags,$null,[object[]]@($setting,$null),$null)
             } else { $tag }
-            if ($display.PluginInfo.Name -cne $title -or $display.PluginInfo.GUID -cne 'com.volcano.objectpreview') { throw "bad title: $lang $($display.PluginInfo.Name)" }
+            if ($display.PluginInfo.Name -cne $title -or $display.PluginInfo.GUID -cne 'com.volcano.questpreview') { throw "bad title: $lang $($display.PluginInfo.Name)" }
+            if ($display.Description.Length -lt $(if ($zh) {28} else {75})) {throw "Incomplete F12 help: $lang $($display.DispName)"}
             foreach ($part in $display.Category,$display.DispName,$display.Description) {
                 if (!$part -or ($part -match '[\u4e00-\u9fff]') -ne $zh) {throw "bad label: $lang $part"}
             }
@@ -507,6 +521,13 @@ public sealed class PreviewTestDropdown {
     $cfg = [Activator]::CreateInstance($configType,[object[]]@([string]$newConfig,$false,$null))
     $bindSettings.Invoke($null,[object[]]@(,$cfg))
     Assert-Contract (($cellSize.Invoke($null,@($true)) -eq 62) -and ($cellSize.Invoke($null,@($false)) -eq 32)) 'new settings win on reload'
+    $legacyOnly = Join-Path $testFolder 'legacy-only'
+    [void](New-Item -ItemType Directory -Path $legacyOnly)
+    Copy-Item -LiteralPath $legacyConfig -Destination $legacyOnly
+    $legacyTarget = Join-Path $legacyOnly 'com.volcano.questpreview.cfg'
+    $legacyCfg = [Activator]::CreateInstance($configType,[object[]]@([string]$legacyTarget,$false,$null))
+    $bindSettings.Invoke($null,[object[]]@(,$legacyCfg))
+    Assert-Contract ($cellSize.Invoke($null,@($false)) -eq 39) 'oldest config still imports when intermediate GUID is absent'
     Write-Output "Verified bilingual F12 entries (installed manager: $($null -ne $cmEntry))."
     Write-Output "PASS: $script:passed IL2CPP client assertions ($Configuration)."
 } finally {

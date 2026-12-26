@@ -225,7 +225,7 @@ namespace ObjectsPreview.Integrations
         {
             if (button == null) return;
             button.SetRawText(_activeAreaOverlaySession.IsArtillery ? UiText.NextShelling : UiText.NextArea,
-                button.HeaderSize > 0 ? button.HeaderSize : 24);
+                MapButtonLayout.FontSize);
             button.SetTooltips(UiText.CycleHint, string.Empty);
         }
 
@@ -248,11 +248,12 @@ namespace ObjectsPreview.Integrations
                 return;
             }
 
+            GameObject clone = null;
             try
             {
-                GameObject clone = UnityEngine.Object.Instantiate(
+                clone = UnityEngine.Object.Instantiate(
                     source.gameObject,
-                    source.transform.parent,
+                    screen.transform,
                     false);
                 clone.name = "ObjectsPreview.NextArtilleryMap";
                 DefaultUIButton button = clone.GetComponent<DefaultUIButton>();
@@ -266,17 +267,8 @@ namespace ObjectsPreview.Integrations
                 SetCycleLabel(button);
                 button.OnClick.AddListener(CycleAreaMap);
 
-                RectTransform sourceRect = (_returnButtonObject != null ? _returnButtonObject : source.gameObject)
-                    .GetComponent<RectTransform>();
-                RectTransform cycleRect = clone.GetComponent<RectTransform>();
-                if (sourceRect != null && cycleRect != null)
-                {
-                    float offset = Mathf.Max(180f, sourceRect.rect.width + 24f);
-                    cycleRect.anchoredPosition =
-                        sourceRect.anchoredPosition + new Vector2(-offset, 0f);
-                }
-
-                clone.AddComponent<AreaCycleButtonLifetime>();
+                var layout = new MapButtonLayout(source, clone, true);
+                clone.AddComponent<AreaCycleButtonLifetime>().Configure(layout);
                 clone.SetActive(true);
                 _areaCycleButtonObject = clone;
             }
@@ -310,6 +302,8 @@ namespace ObjectsPreview.Integrations
 
         private sealed class AreaCycleButtonLifetime : MonoBehaviour, IRuntimeComponentTick
         {
+            private MapButtonLayout _layout;
+            internal void Configure(MapButtonLayout layout) => _layout = layout;
 #if IL2CPP
             public AreaCycleButtonLifetime(System.IntPtr pointer) : base(pointer) { }
 #endif
@@ -323,7 +317,9 @@ namespace ObjectsPreview.Integrations
                     _activeAreaOverlaySession == null)
                 {
                     UnityEngine.Object.Destroy(gameObject);
+                    return;
                 }
+                _layout?.Refresh();
             }
 
             private void OnDestroy()

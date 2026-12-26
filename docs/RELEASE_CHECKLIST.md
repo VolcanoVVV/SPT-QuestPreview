@@ -5,7 +5,7 @@
 ## 必测
 
 - 服务端启动时只加载一份 `Volcano-ObjectsPreview.Server.dll`，没有重复 Mod 或路由异常。
-- BepInEx 日志显示 `Volcano's Quest Preview 1.0.0 loaded`，旧 `ObjectsPreview.dll` 未加载。
+- BepInEx 日志显示 `Volcano-QuestPreview 1.0.0 loaded`，旧 `ObjectsPreview.dll` 未加载。
 - 分别打开商人任务页与角色菜单任务页；新增按钮不覆盖原目标图标，关闭、换任务和重复打开后不残留 Tooltip。
 - 打开多物品目标，检查冷缓存下的名称占位、2 至 4 格自适应缩略图和末页范围。确认同页轮换、悬停暂停和双击检视正常。
 - 在小窗口和高 UI 缩放下悬停长攻略，确认面板不越界，正文滚动到底后回到开头，图标和标题保持可见，滚轮仍可滚动任务列表。
