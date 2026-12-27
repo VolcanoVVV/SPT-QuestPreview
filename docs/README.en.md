@@ -4,10 +4,10 @@ For offline SPT 5.0 IL2CPP (EFT 48982). Preview items, combat rules, equipment, 
 
 ## Install, update and roll back
 
-1. Save and close the game and server. Choose Full for a fresh install or Update for an existing installation. Back up both mod directories and your settings before updating. If upgrading from `Volcano-ObjectsPreview`, back up both mod folders, rename each to `Volcano-QuestPreview` and move `Volcano-ObjectsPreview.dll` and `Volcano-ObjectsPreview.Server.dll` out of the game before extracting Update. If both folder names already exist, merge your `data/objective_guides.jsonc` and custom languages into the new folder and move the old one outside the game. Keep your F12 configuration.
+1. Save and close the game and server. Use **Full** for both new installs and upgrades. **When upgrading, skip the blank `data/objective_guides.jsonc` template to keep your custom guides.** Back up both mod directories and your settings before updating. If upgrading from `Volcano-ObjectsPreview`, back up both mod folders, rename each to `Volcano-QuestPreview` and move `Volcano-ObjectsPreview.dll` and `Volcano-ObjectsPreview.Server.dll` out of the game before extracting Full. If both folder names already exist, merge your `data/objective_guides.jsonc` and custom languages into the new folder and move the old one outside the game. Keep your F12 configuration.
 2. Merge BepInEx and SPT_Runtime into your SPT root. The client and server directories are `BepInEx/plugins/Volcano-QuestPreview` and `SPT_Runtime/user/mods/Volcano-QuestPreview`. Keep just one copy of each plugin DLL.
 3. Start the server, then the client. Look for `Volcano-QuestPreview 1.1.0 loaded` in the BepInEx log. Open F12 for settings.
-4. On first load, an absent `com.volcano.questpreview.cfg` in BepInEx/config is imported from `com.volcano.objectpreview.cfg` or the older `com.volcano.objects-preview.cfg`. Existing settings win. Update preserves `data/objective_guides.jsonc`. Back up edits to bundled data separately.
+4. On first load, an absent `com.volcano.questpreview.cfg` in BepInEx/config is imported from `com.volcano.objectpreview.cfg` or the older `com.volcano.objects-preview.cfg`. Existing settings win. Back up edits to bundled data separately.
 5. To uninstall, close both processes, save your guides, settings and custom language packs, then move both mod directories out of the game. To roll back, restore the matching client and server pair with your old settings. No profile edits are needed.
 
 ## Controls and compatibility
@@ -17,7 +17,7 @@ For offline SPT 5.0 IL2CPP (EFT 48982). Preview items, combat rules, equipment, 
 - Extraction previews filter known map pins by the required player role and keep co-op exits. Check availability in raid. Fence Scav operations show the required role separately from the kill target.
 - Double-click a recognized trader portrait on a story conversation objective to open the trader screen. Story previews also support skills, trader requirements, hideout upgrades and visible progress counters. VisitAPI raid dialogue pins require a unique server-side match.
 - Candidate locations do not guarantee a spawn. Some missing trigger locations can be learned in raid. Without the companion server, some story and modded objectives lose location data. Standard SPT conditions, including those used by VisitAPI quests, use the regular preview pipeline. Unknown conditions fall back to visible quest text when available.
-- See [language packs](LANGUAGES.md) and [feedback](FEEDBACK.md). See data/NOTICE.md and data/portraits/NOTICE.md in the client directory for map and portrait sources. The code license is in LICENSE. Third-party assets have separate notices.
+- See [language packs](LANGUAGES.md) and [feedback](FEEDBACK.md). See the [map data](../Data/NOTICE.md) and [portrait](../Data/portraits/NOTICE.md) credits and the [code license](../LICENSE). Third-party assets have separate notices.
 
 ## F12 settings
 

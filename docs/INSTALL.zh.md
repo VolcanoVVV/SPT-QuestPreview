@@ -4,10 +4,10 @@ SPT 5.0 IL2CPP，仅用于离线 SPT。任务提示覆盖物品、击杀、装�
 
 ## 安装、更新与回滚
 
-1. 保存进度，正常退出游戏和服务端。首次安装用 Full，覆盖升级用 Update。从旧版升级时，先备份 `BepInEx/plugins/Volcano-ObjectsPreview` 和 `SPT_Runtime/user/mods/Volcano-ObjectsPreview`。将两个旧目录分别改名为 `Volcano-QuestPreview`，移走其中的 `Volcano-ObjectsPreview.dll` 与 `Volcano-ObjectsPreview.Server.dll`，再解压 Update。若新旧目录已同时存在，请先将旧版 `data/objective_guides.jsonc` 和自定义语言包合并到新目录，并将旧目录移出游戏。保留现有 F12 配置。
-2. 将包内 BepInEx 和 SPT_Runtime 合并到游戏根目录。客户端位于 `BepInEx/plugins/Volcano-QuestPreview`，服务端位于 `SPT_Runtime/user/mods/Volcano-QuestPreview`。只保留一份本项目的客户端和服务端 DLL。
+1. 保存进度，正常退出游戏和服务端。首次安装和升级均使用 **Full** 完整包。升级前请备份自定义攻略和语言包。从旧版升级时，先备份 `BepInEx/plugins/Volcano-ObjectsPreview` 和 `SPT_Runtime/user/mods/Volcano-ObjectsPreview`。将两个旧目录分别改名为 `Volcano-QuestPreview`，移走其中的 `Volcano-ObjectsPreview.dll` 与 `Volcano-ObjectsPreview.Server.dll`，再解压 Full。若新旧目录已同时存在，请先将旧版 `data/objective_guides.jsonc` 和自定义语言包合并到新目录，并将旧目录移出游戏。保留现有 F12 配置。
+2. 将包内 BepInEx 和 SPT_Runtime 合并到游戏根目录。**升级时跳过已有的 `data/objective_guides.jsonc`，避免被空白模板覆盖。**客户端位于 `BepInEx/plugins/Volcano-QuestPreview`，服务端位于 `SPT_Runtime/user/mods/Volcano-QuestPreview`。只保留一份本项目的客户端和服务端 DLL。
 3. 先启动服务端，再启动客户端。BepInEx 日志应出现 `Volcano-QuestPreview 1.1.0 loaded`。F12 中文标题为“火山家的任务目标预览”。
-4. 新配置为 `com.volcano.questpreview.cfg`。首次加载优先导入 `com.volcano.objectpreview.cfg`，其次导入 `com.volcano.objects-preview.cfg`。已有新配置不被覆盖。Update 保留 `data/objective_guides.jsonc`。自定义同名内置数据之前请另存备份。
+4. 新配置为 `com.volcano.questpreview.cfg`。首次加载优先导入 `com.volcano.objectpreview.cfg`，其次导入 `com.volcano.objects-preview.cfg`。已有新配置不被覆盖。自定义同名内置数据之前请另存备份。
 5. 卸载时先关两端，备份攻略、配置与自定义语言包，再移走上述两个本项目目录。回滚时恢复同一版本的两个目录和原配置，不需要编辑玩家档案。
 
 ## 使用与边界
@@ -18,7 +18,7 @@ SPT 5.0 IL2CPP，仅用于离线 SPT。任务提示覆盖物品、击杀、装�
 - 悬停查看目标，按 Shift 立即展开，中键固定。滚动正文或图片切换内容，方向键翻页，Esc 关闭。双击物品查看详情。枪匠模拟只作参考，以游戏提交检查为准。
 - 地图功能只依赖 Dynamic Maps。当前在 1.4.0 上进行接口检查。未安装时不提供地图跳转，其他提示仍可使用。点击图钉定位，固定地图预览后用 PgUp / PgDn 切层。
 - 局外候选点不保证本局刷新。缺少坐标时只提示已知范围，进入战局后部分触发器可学习。无配套服务端时，部分剧情与第三方任务位置不可用。使用原生条件的 VisitAPI 任务可复用现有解析，独有条件按可用原文降级。
-- 语言包见 [LANGUAGES.md](LANGUAGES.md)，问题反馈见 [FEEDBACK.md](FEEDBACK.md)。地图与角色图来源见插件内 data/NOTICE.md 和 data/portraits/NOTICE.md。代码许可见 LICENSE，外部素材另见对应说明。
+- 语言包见 [LANGUAGES.md](LANGUAGES.md)，问题反馈见 [FEEDBACK.md](FEEDBACK.md)。来源见[地图数据](../Data/NOTICE.md)和[角色图](../Data/portraits/NOTICE.md)。代码许可见 [LICENSE](../LICENSE)，外部素材另见对应说明。
 
 ## F12 设置
 

@@ -10,7 +10,7 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/VolcanoVVV/SPT-QuestPreview/releases/latest) 下载安装包。首次安装用 Full。已有安装请用 Update，保留玩家的 `objective_guides.jsonc` 和自定义语言包。地图功能只接入 Dynamic Maps，未安装时仍可查看任务提示。本版以 1.4.0 的接口进行离线检查。
+从 [GitHub Releases](https://github.com/VolcanoVVV/SPT-QuestPreview/releases/latest) 下载 **Full** 完整包。升级前请备份自定义攻略和语言包，解压时跳过已有的 `data/objective_guides.jsonc`，避免被空白模板覆盖。地图功能只接入 Dynamic Maps，未安装时仍可查看任务提示。本版以 1.4.0 的接口进行离线检查。
 
 发布包应保持以下两个目录结构：
 
@@ -24,7 +24,7 @@ SPT_Runtime/user/mods/Volcano-QuestPreview/
   Volcano-QuestPreview.Server.dll
 ```
 
-1. 关闭 SPT 服务端和游戏客户端。从旧版升级时，先备份 `BepInEx/plugins/Volcano-ObjectsPreview` 和 `SPT_Runtime/user/mods/Volcano-ObjectsPreview`。将两个旧目录分别改名为 `Volcano-QuestPreview`，移走其中的 `Volcano-ObjectsPreview.dll` 与 `Volcano-ObjectsPreview.Server.dll`，再解压 Update。若新旧目录已同时存在，请先将旧版 `data/objective_guides.jsonc` 和自定义语言包合并到新目录，并将旧目录移出游戏。保留现有 F12 配置。
+1. 关闭 SPT 服务端和游戏客户端。从旧版升级时，先备份 `BepInEx/plugins/Volcano-ObjectsPreview` 和 `SPT_Runtime/user/mods/Volcano-ObjectsPreview`。将两个旧目录分别改名为 `Volcano-QuestPreview`，移走其中的 `Volcano-ObjectsPreview.dll` 与 `Volcano-ObjectsPreview.Server.dll`，再解压 Full。若新旧目录已同时存在，请先将旧版 `data/objective_guides.jsonc` 和自定义语言包合并到新目录，并将旧目录移出游戏。保留现有 F12 配置。
 2. 将发布包中的 `BepInEx` 与 `SPT_Runtime` 合并到游戏根目录。
 3. 如有更早的 `BepInEx/plugins/ObjectsPreview` 文件夹或散装的 `BepInEx/plugins/ObjectsPreview.dll`，备份后移出游戏目录，避免重复加载。
 4. 启动服务端，再启动客户端。
@@ -103,7 +103,7 @@ F12 的标题、分组、选项和说明，以及目标提示框、物品预览�
 
 ## 自定义内容
 
-随客户端安装的 [自定义内容教程](Data/CUSTOM_CONTENT_GUIDE.md) 介绍任务说明、角色图、枪匠推荐、静态坐标和区域目录的格式。第三方服务端 Mod 如需直接提供区域几何，参见 [服务端集成说明](docs/SERVER_COMPANION.md)。
+[自定义内容教程](Data/CUSTOM_CONTENT_GUIDE.md) 介绍任务说明、角色图、枪匠推荐、静态坐标和区域目录的格式。第三方服务端 Mod 如需直接提供区域几何，参见 [服务端集成说明](docs/SERVER_COMPANION.md)。
 
 ## 兼容性与边界
 
