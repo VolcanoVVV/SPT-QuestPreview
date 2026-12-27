@@ -72,12 +72,16 @@ namespace ObjectsPreview.Models
         TraderStanding,
         HideoutArea,
         Level,
-        PrestigeLevel
+        PrestigeLevel,
+        TraderDialogue
     }
 
     internal sealed class ProgressObjectivePreview
     {
         internal ProgressObjectiveKind Kind;
+        internal string TraderName;
+        internal bool IsTrader => Kind == ProgressObjectiveKind.TraderDialogue ||
+            Kind == ProgressObjectiveKind.TraderLoyalty || Kind == ProgressObjectiveKind.TraderStanding;
         internal string TargetId;
         internal string CompareMethod;
         internal double RequiredValue;
@@ -186,6 +190,8 @@ namespace ObjectsPreview.Models
         internal string QuestId;
         internal string ConditionId;
         internal string Description;
+        internal bool RequiresScav;
+        internal bool RaidDialogue;
         internal string Guide;
         internal bool GuideReplacesDescription;
         internal bool HasMapConstraint;

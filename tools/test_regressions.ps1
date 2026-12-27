@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
-$dll = Join-Path $project "bin/$Configuration/Volcano-ObjectsPreview/Volcano-ObjectsPreview.dll"
+$dll = Join-Path $project "bin/$Configuration/Volcano-QuestPreview/Volcano-QuestPreview.dll"
 $managed = Join-Path $GamePath 'EscapeFromTarkov_Data/Managed'
 $core = Join-Path $GamePath 'BepInEx/core'
 $sptPlugins = Join-Path $GamePath 'BepInEx/plugins/spt'
@@ -49,11 +49,11 @@ function NewInternal([string]$name) { return [Activator]::CreateInstance((GetInt
 function Strings([string[]]$values) { return ,[Collections.Generic.List[string]]::new($values) }
 
 try {
-    Check ($assembly.GetName().Name -eq 'Volcano-ObjectsPreview') 'client assembly uses the public 1.0 filename'
-    Check ($assembly.GetName().Version.ToString() -eq '1.0.0.0') 'client assembly reports version 1.0.0'
+    Check ($assembly.GetName().Name -eq 'Volcano-QuestPreview') 'client assembly uses the public 1.1 filename'
+    Check ($assembly.GetName().Version.ToString() -eq '1.1.0.0') 'client assembly reports version 1.1.0'
     $clientProjectSource = Get-Content -Raw (Join-Path $project 'ObjectsPreview.csproj')
-    Check ($clientProjectSource.Contains('BepInEx\plugins\Volcano-ObjectsPreview') -and
-        $clientProjectSource.Contains('<AssemblyName>Volcano-ObjectsPreview</AssemblyName>')) 'client build and deployment names are synchronized'
+    Check ($clientProjectSource.Contains('BepInEx\plugins\Volcano-QuestPreview') -and
+        $clientProjectSource.Contains('<AssemblyName>Volcano-QuestPreview</AssemblyName>')) 'client build and deployment names are synchronized'
     $deploymentSource = Get-Content -Raw (Join-Path $project 'tools/build_and_deploy.ps1')
     Check ($deploymentSource.Contains('legacy-client-directory') -and
         $deploymentSource.Contains('customGuideSource')) 'folder migration backs up the legacy client and preserves custom guides'
@@ -146,23 +146,23 @@ try {
     [void](Call 'Settings' 'Bind' (,$testConfig))
     $showCombination = $settingsType.GetField('ShowTooltipCombination', $flags).GetValue($null)
     $showDependencies = $settingsType.GetField('ShowTooltipDependencies', $flags).GetValue($null)
-    Check (-not $showCombination.Value -and -not $showDependencies.Value) 'tooltip combination and unlock settings default off'
+    Check ($showCombination.Value.ToString() -eq 'ExpandedOnly' -and -not $showDependencies.Value) 'tooltip combination and unlock settings default off'
     $hiddenSummary = Call 'UI.ObjectiveCompositionFormatter' 'BuildPriorityBlock' @($compositionModel)
     Check (-not $hiddenSummary.Contains('条件组合') -and -not $hiddenSummary.Contains('解锁条件')) 'default tooltip hides both optional summaries'
     Check ($hiddenSummary.Contains('ModCustomRule')) 'optional switches do not hide unknown condition warnings'
-    $showCombination.Value = $true
+    $showCombination.Value = [Enum]::Parse($showCombination.SettingType,'Always')
     $combinationOnly = Call 'UI.ObjectiveCompositionFormatter' 'BuildPriorityBlock' @($compositionModel)
     Check ($combinationOnly.Contains('条件组合') -and -not $combinationOnly.Contains('解锁条件')) 'combination setting operates independently'
-    $showCombination.Value = $false
+    $showCombination.Value = [Enum]::Parse($showCombination.SettingType,'ExpandedOnly')
     $showDependencies.Value = $true
     $dependenciesOnly = Call 'UI.ObjectiveCompositionFormatter' 'BuildPriorityBlock' @($compositionModel)
     Check (-not $dependenciesOnly.Contains('条件组合') -and $dependenciesOnly.Contains('解锁条件')) 'unlock setting operates independently'
-    $showCombination.Value = $true
+    $showCombination.Value = [Enum]::Parse($showCombination.SettingType,'Always')
     $compositionText = Call 'UI.ObjectiveCompositionFormatter' 'BuildPriorityBlock' @($compositionModel)
     Check ($compositionText.Contains('击杀 + 地图 + 装备限制')) 'composition summary sorts reusable condition templates by information priority'
     Check ($compositionText.Contains('解锁条件') -and $compositionText.Contains('ModCustomRule')) 'dependencies and unknown mod conditions remain visible'
 
-    $showCombination.Value = $false
+    $showCombination.Value = [Enum]::Parse($showCombination.SettingType,'ExpandedOnly')
     $showDependencies.Value = $false
 
     # All six game enum names and their serialized forms must preserve strictness.
@@ -738,8 +738,10 @@ public class ExtractionMarkerFixture {
 
     # Exercise the supported cell sizes, both extreme pivots, and two independent buttons.
     foreach ($cellSize in @(30,32,46,72)) {
-        $size = Call 'UI.ObjectiveButtonLayout' 'ButtonSize' @([float]$cellSize)
-        Check ($size -ge 22 -and $size -le 28 -and $size -le $cellSize) "auxiliary button stays within row height at size $cellSize"
+        $layoutType = GetInternalType 'UI.ObjectiveButtonLayout'
+        $size = [float]$layoutType.GetField('HitSize', $flags).GetRawConstantValue()
+        $icon = $layoutType.GetField('IconSize', $flags).GetRawConstantValue()
+        Check ($icon -eq 24 -and $size -gt $icon -and $size -le $cellSize) "shortcut fits inside the hit target at size $cellSize"
         foreach ($pivotValue in @(0,0.5,1)) {
             $position = [UnityEngine.Vector2]::new(100,50)
             $dimensions = [UnityEngine.Vector2]::new($cellSize,$cellSize)

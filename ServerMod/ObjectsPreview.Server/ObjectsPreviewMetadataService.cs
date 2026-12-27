@@ -21,6 +21,7 @@ public sealed class ObjectsPreviewMetadataService(
     private readonly Dictionary<int, MetadataEnvelope> _history = new();
     private MetadataEnvelope? _snapshot;
     private string _snapshotJson = "{}";
+    private string _unchangedJson = "{}";
     private string _snapshotFingerprint = string.Empty;
     private int _revision;
 #if SPT_5_BE
@@ -60,21 +61,7 @@ public sealed class ObjectsPreviewMetadataService(
                 !string.Equals(previous.Etag, request.KnownEtag, StringComparison.Ordinal))
                 return _snapshotJson;
 
-            if (knownRevision == current.Revision)
-            {
-                return Serialize(new MetadataEnvelope
-                {
-                    Revision = current.Revision,
-                    Etag = current.Etag,
-                    Full = false,
-                    BaseRevision = knownRevision,
-                    GeneratedUtc = current.GeneratedUtc,
-                    Quests = [],
-                    Zones = [],
-                    LocationZoneIds = current.LocationZoneIds,
-                    Sources = current.Sources
-                });
-            }
+            if (knownRevision == current.Revision) return _unchangedJson;
 
             return Serialize(BuildDelta(previous, current));
         }
@@ -102,9 +89,17 @@ public sealed class ObjectsPreviewMetadataService(
             Zones = draft.Zones,
             Sources = draft.Sources
         };
+        // Keep unchanged replies small. The client already has this snapshot's zone catalog.
+        string full = Serialize(snapshot);
+        string unchanged = Serialize(new MetadataEnvelope
+        {
+            Revision = revision, BaseRevision = revision, Etag = etag,
+            Full = false, GeneratedUtc = snapshot.GeneratedUtc
+        });
         _snapshot = snapshot;
         _snapshotFingerprint = fingerprint;
-        _snapshotJson = Serialize(snapshot);
+        _snapshotJson = full;
+        _unchangedJson = unchanged;
         _history[revision] = snapshot;
         while (_history.Count > 4)
         {
@@ -168,6 +163,7 @@ public sealed class ObjectsPreviewMetadataService(
         var envelope = new MetadataEnvelope();
         var objectiveIdsByZone = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var questLinks = new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+        var dialogueGoals = new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
         var itemLinks = new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
         var storyItems = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 #if SPT_5_BE
@@ -182,6 +178,16 @@ public sealed class ObjectsPreviewMetadataService(
             foreach (object condition in finishConditions)
             {
                 string rootObjectiveId = ReadString(condition, "Id");
+                // VisitAPI replaces a dialogue counter at load time. Keep variable IDs
+                // out of the public zone index and only link the final objective.
+                if (ReadString(condition, "ConditionType") == "GlobalVariableValue" &&
+                    !string.IsNullOrWhiteSpace(rootObjectiveId))
+                {
+                    string questId = pair.Key.ToString();
+                    if (!dialogueGoals.TryGetValue(questId, out var goals))
+                        dialogueGoals[questId] = goals = new(StringComparer.OrdinalIgnoreCase);
+                    AddZoneValues(ReadMember(condition, "Target"), [rootObjectiveId], goals);
+                }
                 CollectZoneObjectiveLinks(
                     condition,
                     rootObjectiveId,
@@ -218,7 +224,7 @@ public sealed class ObjectsPreviewMetadataService(
 
         envelope.LocationZoneIds.AddRange(objectiveIdsByZone.Keys.OrderBy(id => id, StringComparer.Ordinal));
         var seenZones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var batches = ZoneMetadataSourceDiscovery.Collect(serviceProvider, questLinks, itemLinks);
+        var batches = ZoneMetadataSourceDiscovery.Collect(serviceProvider, questLinks, itemLinks, dialogueGoals);
 #if SPT_5_BE
         // Explicit providers win over the offline snapshot. Only export active definitions.
         var story = StoryTriggers.Where(zone => storyZones.Contains(zone.Id)).ToList();

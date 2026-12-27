@@ -14,7 +14,7 @@
 | `ServerMod/ObjectsPreview.Server/` | SPT 4.1 与 5.0 BE 的 .NET 10 只读伴随组件 |
 | `tools/` | 条件审计、回归检查、构建与部署 |
 
-客户端程序集名为 `Volcano-ObjectsPreview`，根命名空间仍为 `ObjectsPreview`，BepInEx GUID 为 `com.volcano.questpreview`。服务端 GUID 为 `com.volcano.objectpreview-server`，路由仍为 `/objects-preview/metadata` 和 `/objects-preview/metadata/delta`。引用旧 GUID 的依赖声明需要更新。
+客户端程序集名为 `Volcano-QuestPreview`，根命名空间仍为 `ObjectsPreview`，BepInEx GUID 为 `com.volcano.questpreview`。服务端 GUID 为 `com.volcano.objectpreview-server`，路由仍为 `/objects-preview/metadata` 和 `/objects-preview/metadata/delta`。引用旧 GUID 的依赖声明需要更新。
 
 ## 条件处理
 
@@ -81,17 +81,17 @@ pwsh -NoProfile -File tools/build_and_deploy.ps1
 5.0 BE 构建产物
 
 ```text
-IL2CPP/bin/Release/net10.0/Volcano-ObjectsPreview.dll
+IL2CPP/bin/Release/net10.0/Volcano-QuestPreview.dll
 IL2CPP/bin/Release/net10.0/data/
-ServerMod/ObjectsPreview.Server/bin/BE/Release/net10.0/Volcano-ObjectsPreview.Server.dll
+ServerMod/ObjectsPreview.Server/bin/BE/Release/net10.0/Volcano-QuestPreview.Server.dll
 ```
 
 4.1 构建产物
 
 ```text
-bin/Release/Volcano-ObjectsPreview/Volcano-ObjectsPreview.dll
-bin/Release/Volcano-ObjectsPreview/data/
-ServerMod/ObjectsPreview.Server/bin/Release/net10.0/Volcano-ObjectsPreview.Server.dll
+bin/Release/Volcano-QuestPreview/Volcano-QuestPreview.dll
+bin/Release/Volcano-QuestPreview/data/
+ServerMod/ObjectsPreview.Server/bin/Release/net10.0/Volcano-QuestPreview.Server.dll
 ```
 
 ## 自动验证

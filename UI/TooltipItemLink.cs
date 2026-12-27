@@ -89,7 +89,7 @@ namespace ObjectsPreview.UI
 
                 string name = ItemName(_templateId).Replace("<", "＜").Replace(">", "＞");
                 var factory = Singleton<ItemFactory>.Instance;
-                _label.text = factory != null && factory.ItemTemplates.ContainsKey(_templateId)
+                _label.text = Settings.Hints && factory != null && factory.ItemTemplates.ContainsKey(_templateId)
                     ? name + UiText.InspectHint : name;
                 _hint.gameObject.SetActive(true);
                 _hint.SetAsLastSibling();

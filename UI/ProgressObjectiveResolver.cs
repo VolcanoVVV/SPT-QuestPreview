@@ -87,8 +87,7 @@ namespace ObjectsPreview.UI
                 return false;
             }
 
-            if ((preview.Kind == ProgressObjectiveKind.TraderLoyalty ||
-                 preview.Kind == ProgressObjectiveKind.TraderStanding) &&
+            if (preview.IsTrader &&
                 TraderIconCache.TryGetValue(preview.TargetId, out sprite) && sprite != null)
             {
                 return true;
@@ -116,8 +115,7 @@ namespace ObjectsPreview.UI
                     return true;
                 }
 
-                if ((preview.Kind == ProgressObjectiveKind.TraderLoyalty ||
-                     preview.Kind == ProgressObjectiveKind.TraderStanding) &&
+                if (preview.IsTrader &&
                     profile.TryGetTraderInfo(preview.TargetId, out Profile.TraderInfo trader) &&
                     trader.Settings != null && trader.Settings._avatar != null)
                 {
@@ -284,7 +282,8 @@ namespace ObjectsPreview.UI
         internal static bool TryResolveTraderFromDescription(
             string description,
             out string traderId,
-            out string traderName)
+            out string traderName,
+            bool requireUnique = false)
         {
             traderId = string.Empty;
             traderName = string.Empty;
@@ -308,6 +307,7 @@ namespace ObjectsPreview.UI
                 {
                     trader.Settings.Nickname,
                     SafeLocalize(trader.Settings.Nickname),
+                    SafeLocalize(trader.Settings.Id + " Nickname"),
                     trader.Settings.FullName,
                     SafeLocalize(trader.Settings.FullName),
                     trader.Settings.FirstName,
@@ -316,7 +316,7 @@ namespace ObjectsPreview.UI
                 for (int i = 0; i < candidates.Length; i++)
                 {
                     string candidate = candidates[i];
-                    if (!ContainsTraderName(description, candidate) || candidate.Length < bestLength)
+                    if (!ContainsTraderName(description, candidate) || (!requireUnique && candidate.Length < bestLength))
                     {
                         continue;
                     }
@@ -324,10 +324,12 @@ namespace ObjectsPreview.UI
                     if (candidate.Length > bestLength)
                     {
                         bestLength = candidate.Length;
-                        bestTraderIds.Clear();
+                        if (!requireUnique) bestTraderIds.Clear();
                     }
                     bestTraderIds.Add(trader.Settings.Id);
-                    displayNames[trader.Settings.Id] = SafeLocalize(trader.Settings.Nickname);
+                    string nickname = SafeLocalize(trader.Settings.Nickname);
+                    displayNames[trader.Settings.Id] = string.IsNullOrEmpty(nickname) ||
+                        nickname.EndsWith(" Nickname", StringComparison.OrdinalIgnoreCase) ? candidate : nickname;
                 }
             }
             if (bestLength <= 0 || bestTraderIds.Count != 1)

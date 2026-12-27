@@ -34,6 +34,7 @@ namespace ObjectsPreview.Integrations
                 object markerDef = DynamicMapsApi.CreateMarker(mapPosition, questName, description);
                 if (markerDef == null)
                 {
+                    DynamicMapsApi.ReportMissing("marker factory");
                     return;
                 }
 
@@ -43,6 +44,7 @@ namespace ObjectsPreview.Integrations
                     new[] { markerDef.GetType() });
                 if (addMarker == null)
                 {
+                    DynamicMapsApi.ReportMissing("add marker");
                     return;
                 }
 
@@ -51,7 +53,7 @@ namespace ObjectsPreview.Integrations
             }
             catch (Exception ex)
             {
-                ObjectsPreviewPlugin.LogDebug("Unable to add temporary Dynamic Maps marker: " + ex.Message);
+                ObjectsPreviewPlugin.WarnOnce("Dynamic Maps marker", ex);
             }
         }
 
@@ -117,22 +119,17 @@ namespace ObjectsPreview.Integrations
                 return;
             }
 
+            GameObject root = null;
             try
             {
-                PropertyInfo markerContainerProperty = DynamicMapsApi.Property(
-                    mapView.GetType(),
-                    "MapMarkerContainer");
-                GameObject markerContainer = markerContainerProperty != null
-                    ? markerContainerProperty.GetValue(mapView, null) as GameObject
-                    : null;
+                var markerContainer = DynamicMapsApi.Read(mapView, "MapMarkerContainer") as GameObject;
                 if (markerContainer == null)
                 {
-                    ObjectsPreviewPlugin.LogWarning(
-                        "Dynamic Maps marker container is unavailable; area boundary cannot be displayed.");
+                    DynamicMapsApi.ReportMissing("area container");
                     return;
                 }
 
-                var root = RuntimeApi.Create("ObjectsPreview.AreaBoundary", typeof(RectTransform));
+                root = RuntimeApi.Create("ObjectsPreview.AreaBoundary", typeof(RectTransform));
                 root.layer = markerContainer.layer;
                 root.transform.SetParent(markerContainer.transform, false);
                 RectTransform rootRect = root.GetComponent<RectTransform>();
@@ -192,8 +189,8 @@ namespace ObjectsPreview.Integrations
             }
             catch (Exception ex)
             {
-                ObjectsPreviewPlugin.LogWarning(
-                    "Unable to add Dynamic Maps area boundary overlay: " + ex);
+                if (root != null) UnityEngine.Object.Destroy(root);
+                ObjectsPreviewPlugin.WarnOnce("Dynamic Maps area boundary", ex);
             }
         }
 
@@ -344,6 +341,8 @@ namespace ObjectsPreview.Integrations
             private GameObject _lastMarkerContainer;
             private ObjectiveAreaPreview _lastArea;
             private bool _firstRefresh = true;
+            private bool _renderFailed;
+            internal int? _pollFloor;
 
             internal bool HasMultipleAreas => _areas.Count > 1;
             internal bool IsArtillery => _initialArea != null && _initialArea.Kind == ObjectiveAreaKind.Artillery;
@@ -427,7 +426,20 @@ namespace ObjectsPreview.Integrations
                     TryRemoveTemporaryAreaOverlay();
                     return;
                 }
-                RefreshOverlay();
+                try
+                {
+                    RefreshOverlay();
+                    if (_pollFloor.HasValue && _temporaryAreaOverlay != null)
+                    {
+                        bool visible = ReadIntProperty(_mapView, "SelectedLevel") == _pollFloor.Value;
+                        if (_temporaryAreaOverlay.activeSelf != visible) _temporaryAreaOverlay.SetActive(visible);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ObjectsPreviewPlugin.WarnOnce("Dynamic Maps overlay update", ex);
+                    TryRemoveTemporaryAreaOverlay();
+                }
             }
 
             private void RefreshOverlay()
@@ -436,15 +448,12 @@ namespace ObjectsPreview.Integrations
                 {
                     return;
                 }
-                object currentMap = DynamicMapsApi.Property(_mapView.GetType(), "CurrentMapDef")
-                    ?.GetValue(_mapView, null);
-                GameObject markerContainer = DynamicMapsApi.Property(
-                    _mapView.GetType(),
-                    "MapMarkerContainer")?.GetValue(_mapView, null) as GameObject;
+                object currentMap = DynamicMapsApi.Read(_mapView, "CurrentMapDef");
+                var markerContainer = DynamicMapsApi.Read(_mapView, "MapMarkerContainer") as GameObject;
                 bool cachedRootValid = _lastArea == null
                     ? _temporaryAreaOverlay == null
                     : _temporaryAreaOverlay != null;
-                if (!_firstRefresh && cachedRootValid &&
+                if (!_firstRefresh && (cachedRootValid || _renderFailed || markerContainer == null) &&
                     ReferenceEquals(currentMap, _lastMapDefinition) &&
                     markerContainer == _lastMarkerContainer)
                 {
@@ -482,7 +491,9 @@ namespace ObjectsPreview.Integrations
                     ObjectsPreviewPlugin.LogDebug(
                         "Unable to select the artillery overlay floor: " + ex.Message);
                 }
+                _pollFloor = null;
                 RenderTemporaryAreaOverlay(_mapView, area);
+                _renderFailed = _temporaryAreaOverlay == null;
                 if (shouldCenter)
                 {
                     CenterArea(area);
@@ -540,11 +551,22 @@ namespace ObjectsPreview.Integrations
                 _mapView = mapView;
                 _targetLevel = targetLevel;
                 _levelSelectedEvent = mapView == null ? null : DynamicMapsApi.Event(mapView.GetType(), "OnLevelSelected");
-                if (_levelSelectedEvent != null)
+                if (_levelSelectedEvent?.EventHandlerType == typeof(Action<int>))
                 {
-                    _levelSelectedHandler = HandleLevelSelected;
-                    _levelSelectedEvent.AddEventHandler(_mapView, _levelSelectedHandler);
+                    try
+                    {
+                        _levelSelectedHandler = HandleLevelSelected;
+                        _levelSelectedEvent.AddEventHandler(_mapView, _levelSelectedHandler);
+                    }
+                    catch (Exception ex)
+                    {
+                        _levelSelectedHandler = null;
+                        ObjectsPreviewPlugin.WarnOnce("Dynamic Maps floor listener", ex);
+                    }
                 }
+                // A map patch may replace the event. The active session can still read SelectedLevel.
+                if (_levelSelectedHandler == null && _activeAreaOverlaySession != null)
+                    _activeAreaOverlaySession._pollFloor = targetLevel;
                 HandleLevelSelected(targetLevel);
             }
 

@@ -30,6 +30,8 @@ namespace ObjectsPreview.UI
         // Iterate a reusable snapshot and skip anything disabled in the meantime.
         private static readonly List<ITooltipRuntimeTick> Snapshot = new List<ITooltipRuntimeTick>();
 
+        internal static int Count => Active.Count;
+
         internal static void Tick()
         {
             Snapshot.AddRange(Active);
@@ -55,6 +57,7 @@ namespace ObjectsPreview.UI
 
         internal static void Shutdown()
         {
+            Snapshot.Clear();
             Active.Clear();
             Registered.Clear();
         }

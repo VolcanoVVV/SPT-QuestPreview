@@ -94,13 +94,14 @@ internal static partial class ZoneMetadataSourceDiscovery
     ];
 
     internal static List<ZoneSourceBatch> Collect(IServiceProvider services, IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> questLinks,
-        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> itemLinks)
+        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> itemLinks,
+        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> dialogueGoals)
     {
         var batches = new List<ZoneSourceBatch>();
         CollectRegisteredSources(services, batches);
         CollectWttInternalSource(services, batches);
         CollectConventionSources(services, batches);
-        CollectJsonFallback(batches, questLinks, itemLinks);
+        CollectJsonFallback(batches, questLinks, itemLinks, dialogueGoals);
         return batches;
     }
 
@@ -198,7 +199,8 @@ internal static partial class ZoneMetadataSourceDiscovery
     }
 
     private static void CollectJsonFallback(List<ZoneSourceBatch> output, IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> questLinks,
-        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> itemLinks)
+        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> itemLinks,
+        IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> dialogueGoals)
     {
         string? modsDirectory = FindModsDirectory();
         if (modsDirectory == null)
@@ -207,7 +209,7 @@ internal static partial class ZoneMetadataSourceDiscovery
         }
 
         var zones = new List<ZoneSourceRecord>();
-        var visit = new VisitPackReader(questLinks);
+        var visit = new VisitPackReader(questLinks) { DialogueGoals = dialogueGoals };
         foreach (string file in EnumerateJsonFiles(modsDirectory).Order(StringComparer.Ordinal))
         {
             try

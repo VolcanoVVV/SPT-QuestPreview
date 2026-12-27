@@ -30,7 +30,6 @@ namespace ObjectsPreview.Integrations
         public override string Id => "1.4+";
 
         public override bool IsAvailable =>
-            DynamicMapsApi.QuestFactoryMethod(new[] { typeof(Vector3), typeof(string) }) != null &&
             DynamicMapsApi.FindLoadedType("MainMapController") != null;
 
         public override Sprite LoadLayer(object layer) =>
@@ -49,7 +48,8 @@ namespace ObjectsPreview.Integrations
 
         public override bool IsAvailable =>
             DynamicMapsApi.QuestFactoryMethod(new[] { typeof(Vector3), typeof(string), typeof(string) }) != null ||
-            DynamicMapsApi.FindLoadedType("MapView") != null;
+            DynamicMapsApi.FindLoadedType("MapView") != null ||
+            DynamicMapsApi.FindLoadedType("MapLayerDef") != null;
 
         public override Sprite LoadLayer(object layer) =>
             DynamicMapsApi.InvokeLayerLoader(layer, preferTextureUtility: false);

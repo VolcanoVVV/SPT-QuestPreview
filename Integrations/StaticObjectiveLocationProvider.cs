@@ -17,6 +17,7 @@ namespace ObjectsPreview.Integrations
         // Dynamic Maps uses (world X, world Z, world Y) for its map-space Vector3.
         internal Vector3 MapPosition { get; set; }
         internal bool Pickup { get; set; }
+        internal bool RaidDialogue { get; set; }
         internal ObjectiveAreaPreview StoryArea { get; set; }
     }
 
@@ -40,6 +41,17 @@ namespace ObjectsPreview.Integrations
 
         private static bool _loaded;
         private static int _serverRevision = -1;
+
+        internal static bool TryGetDialogueMap(string objectiveId, out string map)
+        {
+            map = null;
+            MergeServerLocations();
+            if (string.IsNullOrEmpty(objectiveId) ||
+                !ServerLocationsByObjective.TryGetValue(objectiveId, out var matches) ||
+                matches.Count != 1 || !matches[0].RaidDialogue) return false;
+            map = matches[0].MapInternalName;
+            return true;
+        }
 
         internal static bool TryGetLocations(Condition condition, out List<StaticObjectiveLocation> locations)
         {
@@ -215,6 +227,7 @@ namespace ObjectsPreview.Integrations
             {
                 MapInternalName = zone.Map,
                 Pickup = zone.Type == "quest-item",
+                RaidDialogue = zone.Type == "dialog",
                 StoryArea = zone.Type == "story-trigger"
                     ? AreaGeometryProvider.StoryBox(zone.Map, position, rotation, scale) : null,
                 MapPosition = new Vector3(

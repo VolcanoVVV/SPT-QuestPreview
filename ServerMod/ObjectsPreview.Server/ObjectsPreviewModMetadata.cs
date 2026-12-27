@@ -11,13 +11,13 @@ public sealed class ObjectsPreviewModMetadata : IModMetadata
 {
     public string ModGuid { get; init; } = "com.volcano.objectpreview-server";
 
-    public string Name { get; init; } = "Volcano-ObjectsPreview";
+    public string Name { get; init; } = "Volcano-QuestPreview";
 
     public string Author { get; init; } = "Volcano";
 
     public List<string>? Contributors { get; init; }
 
-    public SemVersion Version { get; init; } = new("1.0.0");
+    public SemVersion Version { get; init; } = new("1.1.0");
 
 #if SPT_5_BE
     public SemVersionRange SptVersion { get; init; } = new(">=5.0.0-0 <5.1.0-0");
@@ -31,7 +31,7 @@ public sealed class ObjectsPreviewModMetadata : IModMetadata
 
     public Dictionary<string, SemVersionRange>? ModDependencies { get; init; }
 
-    public string? Url { get; init; }
+    public string? Url { get; init; } = "https://github.com/VolcanoVVV/SPT-QuestPreview";
 
     public string License { get; init; } = "All Rights Reserved";
 }

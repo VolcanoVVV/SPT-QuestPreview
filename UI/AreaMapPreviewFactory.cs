@@ -234,7 +234,7 @@ namespace ObjectsPreview.UI
 
             if (overview) caption.text = UiText.AreaOverview + DynamicMapsBridge.ResolveMapDisplayName(area.MapInternalName);
             else if (otherFloor) caption.text = UiText.ReferenceFloor + layer.DisplayLevel + UiText.OtherFloor;
-            if (!overview && ObjectiveCellInput.Expanded && Settings.PinEnabled && layer.Levels?.Count > 1)
+            if (!overview && ObjectiveCellInput.Expanded && Settings.Hints && Settings.PinEnabled && layer.Levels?.Count > 1)
             {
                 caption.enableAutoSizing = true;
                 caption.fontSizeMin = 10f;

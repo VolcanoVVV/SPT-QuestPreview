@@ -49,8 +49,7 @@ namespace ObjectsPreview.Integrations
                 return null;
             }
 
-            FieldInfo mapField = DynamicMapsApi.Field(info.Instance.GetType(), "Map");
-            return mapField != null ? mapField.GetValue(info.Instance) : null;
+            return DynamicMapsApi.Read(info.Instance, "Map");
         }
 
         private static bool IsMapScreenShowing(object mapScreen)
@@ -60,8 +59,7 @@ namespace ObjectsPreview.Integrations
                 return false;
             }
 
-            PropertyInfo showingProperty = DynamicMapsApi.Property(mapScreen.GetType(), "IsShowingMapScreen");
-            return showingProperty != null && (bool)showingProperty.GetValue(mapScreen, null);
+            return DynamicMapsApi.Read(mapScreen, "IsShowingMapScreen") is true;
         }
 
         private static bool TrySwitchToMapTab()
@@ -357,6 +355,7 @@ namespace ObjectsPreview.Integrations
             private const float Gap = 10f;
             private readonly RectTransform _source, _host, _button;
             private readonly bool _cycle;
+            private float _nextCheck;
 
             internal MapButtonLayout(DefaultUIButton source, GameObject clone, bool cycle)
             {
@@ -389,7 +388,10 @@ namespace ObjectsPreview.Integrations
 
             internal void Refresh()
             {
-                if (_source == null || _host == null || _button == null) return;
+                // Poll briefly for native layout/scale changes without writing to the game's transforms.
+                float now = Time.unscaledTime;
+                if (now < _nextCheck || _source == null || _host == null || _button == null) return;
+                _nextCheck = now + 0.2f;
                 var back = _source.rect;
                 var bounds = _host.rect;
                 var corner = _host.InverseTransformPoint(_source.TransformPoint(new Vector3(back.xMax, back.yMin, 0f)));
@@ -798,6 +800,7 @@ namespace ObjectsPreview.Integrations
             if (ReferenceEquals(_returnButtonObject, buttonObject))
             {
                 _returnButtonObject = null;
+                if (!_returnInProgress) ClearReturnSession();
             }
         }
 
@@ -816,6 +819,7 @@ namespace ObjectsPreview.Integrations
 
         private static void ClearReturnSession()
         {
+            _focusGeneration++;
             TryRemoveTemporaryMarker();
             TryRemoveTemporaryAreaOverlay();
             RemoveReturnButton();
@@ -827,8 +831,7 @@ namespace ObjectsPreview.Integrations
 
         private static object GetMapView(object mapScreen)
         {
-            PropertyInfo mapViewProperty = DynamicMapsApi.Property(mapScreen.GetType(), "MapView");
-            return mapViewProperty != null ? mapViewProperty.GetValue(mapScreen, null) : null;
+            return DynamicMapsApi.Read(mapScreen, "MapView");
         }
 
         private static bool TrySelectMap(

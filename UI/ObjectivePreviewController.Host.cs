@@ -19,7 +19,7 @@ namespace ObjectsPreview.UI
 {
     internal sealed partial class ObjectivePreviewController
     {
-        private GameObject EnsureAuxiliaryButton(string name)
+        private Image EnsureAuxiliaryButton(string name, Sprite sprite, Color tint)
         {
             Transform parent = _hostIcon.transform.parent;
             Transform slot = parent.Find(name + ".Slot");
@@ -33,7 +33,36 @@ namespace ObjectsPreview.UI
                 RuntimeApi.Create(name, typeof(RectTransform), typeof(Image));
             button.transform.SetParent(slot, false);
             slot.gameObject.SetActive(true);
-            return button;
+            Image image = button.GetComponent<Image>();
+            PrepareShortcut(image, sprite, tint);
+            return image;
+        }
+
+        private static void PrepareShortcut(Image image, Sprite sprite, Color tint)
+        {
+            // The parent owns pointer events. The centered glyph never changes the hit area.
+            image.sprite = ObjectiveButtonIcons.HoverFrame;
+            image.color = Color.clear;
+            image.type = Image.Type.Simple;
+            image.preserveAspect = true;
+            image.raycastTarget = true;
+            image.enabled = true;
+
+            Transform existing = image.transform.Find(ActionIconName);
+            GameObject child = existing != null ? existing.gameObject :
+                RuntimeApi.Create(ActionIconName, typeof(RectTransform), typeof(Image));
+            child.transform.SetParent(image.transform, false);
+            Image glyph = child.GetComponent<Image>();
+            RectTransform rect = glyph.rectTransform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = Vector2.zero;
+            rect.sizeDelta = new Vector2(ObjectiveButtonLayout.IconSize, ObjectiveButtonLayout.IconSize);
+            glyph.sprite = sprite;
+            glyph.color = tint;
+            glyph.preserveAspect = true;
+            glyph.raycastTarget = false;
+            glyph.enabled = true;
+            child.SetActive(true);
         }
 
         private void ReflowAuxiliaryButtons()
@@ -49,7 +78,7 @@ namespace ObjectsPreview.UI
         {
             RectTransform host = _hostIcon.rectTransform;
             RectTransform slot = (RectTransform)button.parent;
-            float size = ObjectiveButtonLayout.ButtonSize(host.sizeDelta.x);
+            const float size = ObjectiveButtonLayout.HitSize;
             slot.localScale = host.localScale;
             slot.localRotation = host.localRotation;
             slot.anchorMin = host.anchorMin;
@@ -215,15 +244,24 @@ namespace ObjectsPreview.UI
             _hostIcon.preserveAspect = false;
             _hostIcon.raycastTarget = true;
 
-            ConfigureOutline(new Color(0.58f, 0.56f, 0.47f, 0.8f));
-
-            _typeText = EnsureText(
-                TypeTextName,
-                _description,
-                TextAlignmentOptions.Center,
-                Mathf.Clamp(size * 0.6f, 18f, 32f),
-                Color.white);
-            _typeText.text = symbol;
+            // An empty label can be filled later by async renderers. Only null means icon-only.
+            if (symbol != null)
+            {
+                ConfigureOutline(new Color(0.58f, 0.56f, 0.47f, 0.8f));
+                _typeText = EnsureText(
+                    TypeTextName,
+                    _description,
+                    TextAlignmentOptions.Center,
+                    Mathf.Clamp(size * 0.6f, 18f, 32f),
+                    Color.white);
+                _typeText.text = symbol;
+            }
+            else
+            {
+                // A recycled host may still carry the previous content preview's outline.
+                ConfigureOutline(Color.clear);
+                _outline.enabled = false;
+            }
             EnsureInput();
         }
 

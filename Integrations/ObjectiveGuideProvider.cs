@@ -96,9 +96,9 @@ namespace ObjectsPreview.Integrations
 
             _loadedPath = path;
             _lastWriteUtc = writeUtc;
-            ByQuest.Clear();
             if (!File.Exists(path))
             {
+                ByQuest.Clear();
                 ObjectsPreviewPlugin.LogWarning("Objective guide file was not found: " + path);
                 return;
             }
@@ -112,9 +112,12 @@ namespace ObjectsPreview.Integrations
                     ObjectsPreviewPlugin.LogWarning("Objective guide file has no 'guides' array: " + path);
                     return;
                 }
+                // Preserve the last valid file while an editor is writing partial JSON.
+                ByQuest.Clear();
                 for (int i = 0; i < guides.Count; i++)
                 {
-                    ReadEntry(guides[i] as JObject);
+                    try { ReadEntry(guides[i] as JObject); }
+                    catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("custom guide entry", ex); }
                 }
                 ObjectsPreviewPlugin.LogDebug(
                     "Loaded custom objective guides: quests=" + ByQuest.Count);

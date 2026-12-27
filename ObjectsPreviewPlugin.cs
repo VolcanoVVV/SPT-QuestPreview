@@ -22,7 +22,7 @@ namespace ObjectsPreview
     {
         internal const string PluginGuid = "com.volcano.questpreview";
         internal const string PluginName = "Volcano-QuestPreview";
-        internal const string PluginVersion = "1.0.0";
+        internal const string PluginVersion = "1.1.0";
 
         internal static ObjectsPreviewPlugin Instance { get; private set; }
 
@@ -74,8 +74,8 @@ namespace ObjectsPreview
             {
                 Settings.Bind(Config);
                 Config.SettingChanged += OnSettingChanged;
-                DynamicMapsBridge.RefreshAvailability();
-                ServerMetadataProvider.BeginLoad();
+                Guard("map initialization", DynamicMapsBridge.RefreshAvailability);
+                Guard("metadata initialization", ServerMetadataProvider.BeginLoad);
 
                 _harmony = new Harmony(PluginGuid);
                 ApplyPatchesIndividually();
@@ -119,46 +119,87 @@ namespace ObjectsPreview
             }
         }
 
+        private Settings.Refresh _pendingSettings;
+        private float _refreshAt;
+
         private void OnSettingChanged(object sender, SettingChangedEventArgs args)
         {
-            try
-            {
-                ObjectiveCellInput.CloseActive();
-                DynamicMapsBridge.RefreshAvailability();
-                HiddenObjectiveVisibilityPatch.RefreshActiveViews();
-                ObjectivePreviewController.RefreshAll();
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError("ObjectsPreview settings refresh failed: " + ex);
-            }
+            var change = Settings.ChangesFor(args.ChangedSetting);
+            if (change == Settings.Refresh.None) return;
+            _pendingSettings |= change;
+            // Coalesce slider changes. Never delay disabling the mod or hiding spoilers.
+            _refreshAt = (_pendingSettings & (Settings.Refresh.Maps | Settings.Refresh.Visibility)) != 0
+                ? 0f : UnityEngine.Time.unscaledTime + 0.15f;
+        }
+
+        private void ApplySettings()
+        {
+            var changes = _pendingSettings;
+            _pendingSettings = Settings.Refresh.None;
+            if ((changes & Settings.Refresh.Cache) != 0) PreviewItemIconCache.Trim(Settings.IconLimit);
+            if ((changes & Settings.Refresh.Maps) != 0)
+                Guard("map configuration", DynamicMapsBridge.RefreshAvailability);
+            else if ((changes & Settings.Refresh.Glow) != 0)
+                Guard("map glow", DynamicMapsBridge.RefreshGlowSetting);
+            if ((changes & (Settings.Refresh.Tooltip | Settings.Refresh.RowChanges)) != 0)
+                Guard("tooltip configuration", ObjectiveCellInput.CloseActive);
+            if ((changes & Settings.Refresh.Visibility) != 0)
+                Guard("objective visibility", HiddenObjectiveVisibilityPatch.RefreshActiveViews);
+            if ((changes & Settings.Refresh.RowChanges) != 0)
+                ObjectivePreviewController.RefreshRows(changes);
         }
 
         private void Update()
         {
+            if (_pendingSettings != Settings.Refresh.None && UnityEngine.Time.unscaledTime >= _refreshAt)
+                Guard("settings", ApplySettings);
 #if IL2CPP
-            bool wasChinese = UiText.Chinese;
+            string previousCulture = LanguagePack.Culture;
             ConfigMenu.Tick();
-            if (wasChinese != UiText.Chinese)
+            if (previousCulture != LanguagePack.Culture)
             {
                 // Bound rows and open tooltips hold strings from the previous locale.
                 ObjectiveCellInput.CloseActive();
-                DynamicMapsBridge.RefreshLanguage();
+                Guard("map labels", DynamicMapsBridge.RefreshLanguage);
                 ObjectivePreviewController.RefreshAll();
             }
 #endif
-            ObjectiveCellInput.TickHover();
-            RuntimeTaskPump.Tick();
-            ObjectiveRuntimeScheduler.Tick();
-            TooltipRuntimeScheduler.Tick();
-            RuntimeComponentScheduler.Tick();
-            PreviewItemIconCache.Tick();
-            ServerMetadataProvider.Tick();
-            AreaGeometryProvider.Tick();
+            Guard("hover", ObjectiveCellInput.TickHover);
+            Guard("callbacks", RuntimeTaskPump.Tick);
+            Guard("rows", ObjectiveRuntimeScheduler.Tick);
+            Guard("tooltips", TooltipRuntimeScheduler.Tick);
+            Guard("components", RuntimeComponentScheduler.Tick);
+            Guard("icons", PreviewItemIconCache.Tick);
+            Guard("metadata", ServerMetadataProvider.Tick);
+            Guard("geometry", AreaGeometryProvider.Tick);
+            if (Settings.IsDebugLoggingEnabled && UnityEngine.Time.unscaledTime >= _nextStats)
+            {
+                _nextStats = UnityEngine.Time.unscaledTime + 30f;
+                LogDebug($"Resources: rows={ObjectiveRuntimeScheduler.Count} tooltips={TooltipRuntimeScheduler.Count} " +
+                    $"pooled={TooltipPool.Count} components={RuntimeComponentScheduler.Count} tasks={RuntimeTaskPump.Count} " +
+                    $"icons={PreviewItemIconCache.CachedCount}/{Settings.IconLimit} pendingIcons={PreviewItemIconCache.PendingCount} " +
+                    DynamicMapsBridge.ResourceSummary);
+            }
             if (ServerMetadataProvider.ConsumeRefreshRequest())
             {
                 ObjectivePreviewController.RefreshAll();
             }
+        }
+
+        private float _nextStats;
+        // Only fixed subsystem names are used as keys. A bad optional interface
+        // must not stop the other subsystems, including during shutdown.
+        private static readonly System.Collections.Generic.HashSet<string> Reported = new();
+
+        internal static void WarnOnce(string key, Exception error)
+        {
+            if (Reported.Add(key)) LogWarning(key + ": " + error);
+        }
+
+        private static void Guard(string subsystem, Action action)
+        {
+            try { action(); }
+            catch (Exception ex) { WarnOnce(subsystem, ex); }
         }
 
         private void OnDestroy()
@@ -166,25 +207,26 @@ namespace ObjectsPreview
             if (!ReferenceEquals(Instance, this)) return;
             try
             {
-                Config.SettingChanged -= OnSettingChanged;
-                ConfigMenu.Reset();
-                ObjectiveCellInput.CloseActive();
-                ObjectivePreviewController.Shutdown();
-                ObjectiveRuntimeScheduler.Shutdown();
-                CombatObjectiveTooltip.Shutdown();
-                AreaObjectiveTooltip.Shutdown();
-                UnifiedObjectiveTooltip.Shutdown();
-                TooltipFrame.ShutdownPool();
-                RuntimeTaskPump.Shutdown();
-                TooltipRuntimeScheduler.Shutdown();
-                RuntimeComponentScheduler.Shutdown();
-                FirIconResolver.Shutdown();
-                DynamicMapsBridge.Shutdown();
-                PreviewItemIconCache.ShutdownCache();
-                ProgressObjectiveResolver.Shutdown();
-                ExitIconResolver.Reset();
-                KillIconResolver.Reset();
-                ServerMetadataProvider.Shutdown();
+                Guard("config unsubscribe", () => Config.SettingChanged -= OnSettingChanged);
+                Guard("ConfigMenu.Reset", ConfigMenu.Reset);
+                Guard("ObjectiveCellInput.CloseActive", ObjectiveCellInput.CloseActive);
+                Guard("ObjectivePreviewController.Shutdown", ObjectivePreviewController.Shutdown);
+                Guard("ObjectiveRuntimeScheduler.Shutdown", ObjectiveRuntimeScheduler.Shutdown);
+                Guard("CombatObjectiveTooltip.Shutdown", CombatObjectiveTooltip.Shutdown);
+                Guard("AreaObjectiveTooltip.Shutdown", AreaObjectiveTooltip.Shutdown);
+                Guard("UnifiedObjectiveTooltip.Shutdown", UnifiedObjectiveTooltip.Shutdown);
+                Guard("TooltipFrame.ShutdownPool", TooltipFrame.ShutdownPool);
+                Guard("RuntimeTaskPump.Shutdown", RuntimeTaskPump.Shutdown);
+                Guard("TooltipRuntimeScheduler.Shutdown", TooltipRuntimeScheduler.Shutdown);
+                Guard("RuntimeComponentScheduler.Shutdown", RuntimeComponentScheduler.Shutdown);
+                Guard("FirIconResolver.Shutdown", FirIconResolver.Shutdown);
+                Guard("DynamicMapsBridge.Shutdown", DynamicMapsBridge.Shutdown);
+                Guard("PreviewItemIconCache.ShutdownCache", PreviewItemIconCache.ShutdownCache);
+                Guard("ProgressObjectiveResolver.Shutdown", ProgressObjectiveResolver.Shutdown);
+                Guard("ExitIconResolver.Reset", ExitIconResolver.Reset);
+                Guard("KillIconResolver.Reset", KillIconResolver.Reset);
+                Guard("ServerMetadataProvider.Shutdown", ServerMetadataProvider.Shutdown);
+                Guard("AreaGeometryProvider.Shutdown", AreaGeometryProvider.Shutdown);
                 _harmony?.UnpatchSelf();
             }
             catch (Exception ex)
@@ -193,6 +235,7 @@ namespace ObjectsPreview
             }
             finally
             {
+                Reported.Clear();
                 Instance = null;
             }
         }

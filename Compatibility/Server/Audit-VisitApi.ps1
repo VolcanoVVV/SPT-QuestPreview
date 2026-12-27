@@ -12,7 +12,7 @@ $mods = Join-Path $runtime 'user/mods'
 $packs = Join-Path $mods 'VisitAPI-Server/packs'
 if (!(Test-Path $packs)) { Write-Output 'VisitAPI not installed.'; return }
 if (!$ReportPath) { $ReportPath = Join-Path $project 'artifacts/visitapi-audit.json' }
-$serverDll = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/BE/$Configuration/net10.0/Volcano-ObjectsPreview.Server.dll"
+$serverDll = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/BE/$Configuration/net10.0/Volcano-QuestPreview.Server.dll"
 $server = [Reflection.Assembly]::LoadFrom($serverDll)
 $type = $server.GetType('ObjectsPreview.Server.ZoneMetadataSourceDiscovery+VisitPackReader',$true)
 $flags = [Reflection.BindingFlags]'NonPublic,Instance'

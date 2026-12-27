@@ -5,9 +5,9 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>Volcano-ObjectsPreview.Server</AssemblyName>
+    <AssemblyName>Volcano-QuestPreview.Server</AssemblyName>
     <RootNamespace>ObjectsPreview.Server</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <GamePath50 Condition="'$(GamePath50)' == ''">$(MSBuildProjectDirectory)\..\..\..\..\EFToffline - 5.0debug</GamePath50>
     <SPTRoot Condition="'$(SPTRoot)' == ''">$(GamePath)</SPTRoot>
     <SPTRoot Condition="'$(SPTRoot)' == ''">$(GamePath50)</SPTRoot>
@@ -15,7 +15,7 @@
     <DefineConstants Condition="'$(IsBE)' == 'true'">$(DefineConstants);SPT_5_BE</DefineConstants>
     <OutputPath Condition="'$(IsBE)' == 'true'">bin\BE\$(Configuration)\</OutputPath>
     <IntermediateOutputPath Condition="'$(IsBE)' == 'true'">obj\BE\$(Configuration)\</IntermediateOutputPath>
-    <ServerModOutput>$(SPTRoot)\SPT_Runtime\user\mods\Volcano-ObjectsPreview</ServerModOutput>
+    <ServerModOutput>$(SPTRoot)\SPT_Runtime\user\mods\Volcano-QuestPreview</ServerModOutput>
     <LegacyServerModOutput>$(SPTRoot)\SPT_Runtime\user\mods\ObjectsPreview.Server</LegacyServerModOutput>
     <DeployToGame Condition="'$(DeployToGame)' == ''">true</DeployToGame>
   </PropertyGroup>
@@ -66,5 +66,6 @@
             Condition="Exists('$(ServerModOutput)\ObjectsPreview.Server.dll')" />
     <Delete Files="$(LegacyServerModOutput)\Volcano-ObjectsPreview.Server.dll"
             Condition="Exists('$(LegacyServerModOutput)\Volcano-ObjectsPreview.Server.dll')" />
+    <Delete Files="$(SPTRoot)\SPT_Runtime\user\mods\Volcano-ObjectsPreview\Volcano-ObjectsPreview.Server.dll;$(ServerModOutput)\Volcano-ObjectsPreview.Server.dll" />
   </Target>
 </Project>

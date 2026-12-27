@@ -37,9 +37,7 @@ namespace ObjectsPreview.UI
         private const string QuestBadgeIconName = "ObjectsPreview.QuestBadgeIcon";
         private const string SellBadgeIconName = "ObjectsPreview.SellBadgeIcon";
         private const string MapPinName = "ObjectsPreview.MapPin";
-        private const string MapPinTextName = "ObjectsPreview.MapPinText";
         private const string BuildButtonName = "ObjectsPreview.BuildButton";
-        private const string BuildButtonTextName = "ObjectsPreview.BuildButtonText";
         private const float PreviewSpacing = 8f;
 
         private static readonly HashSet<ObjectivePreviewController> Instances = new HashSet<ObjectivePreviewController>();
@@ -143,7 +141,9 @@ namespace ObjectsPreview.UI
             }
         }
 
-        internal static void RefreshAll()
+        internal static void RefreshAll() => RefreshRows(Settings.Refresh.Rows);
+
+        internal static void RefreshRows(Settings.Refresh changes)
         {
             var snapshot = new List<ObjectivePreviewController>(Instances);
             for (int i = 0; i < snapshot.Count; i++)
@@ -151,12 +151,21 @@ namespace ObjectsPreview.UI
                 ObjectivePreviewController controller = snapshot[i];
                 if (controller != null && controller._view != null)
                 {
-                    controller.Bind(
-                        controller._view,
-                        controller._quest,
-                        controller._condition,
-                        controller._questController,
-                        controller._itemController, controller._description, controller._sourceIcon);
+                    if ((changes & Settings.Refresh.Rows) == 0 &&
+                        !((changes & Settings.Refresh.Items) != 0 && controller._active is ItemRenderer) &&
+                        !((changes & Settings.Refresh.Progress) != 0 && controller._active is ProgressRenderer) &&
+                        !((changes & Settings.Refresh.Gunsmith) != 0 && controller._model?.Kind == ObjectivePreviewKind.WeaponAssembly))
+                        continue;
+                    try
+                    {
+                        controller.Bind(
+                            controller._view,
+                            controller._quest,
+                            controller._condition,
+                            controller._questController,
+                            controller._itemController, controller._description, controller._sourceIcon);
+                    }
+                    catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("row refresh", ex); }
                 }
             }
         }
@@ -168,10 +177,12 @@ namespace ObjectsPreview.UI
             {
                 if (snapshot[i] != null)
                 {
-                    snapshot[i].ReleaseBinding();
+                    try { snapshot[i].ReleaseBinding(); }
+                    catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("row release", ex); }
                 }
             }
             Instances.Clear();
+            ObjectiveButtonIcons.Shutdown();
         }
 
         internal void ReleaseBinding()
@@ -252,14 +263,28 @@ namespace ObjectsPreview.UI
             }
 
             _model = ObjectiveClassifier.Classify(quest, condition);
+#if IL2CPP
+            if (_model.Kind == ObjectivePreviewKind.Quest || _model.Kind == ObjectivePreviewKind.Special)
+            {
+                var story = view as EFT.UI.Quests.MainQuestTaskView ??
+                    view.GetComponentInParent<EFT.UI.Quests.MainQuestTaskView>();
+                if (story != null && story._titleField != null && story._titleField.isActiveAndEnabled)
+                    ResolveStoryDialogue(_model, story._titleField.text);
+            }
+#endif
             ObjectiveGuideProvider.Apply(_model);
             if (sourceIcon == null)
             {
-                // Story rows lack a regular icon. Restrict their independent slot to
-                // actionable objectives. Native text owns dialogue and chapter progress.
+                // Keep chapter dependencies and opaque variables under native control.
+                bool visibleCounter = false;
+#if IL2CPP
+                visibleCounter = _model.Kind == ObjectivePreviewKind.Special &&
+                    condition is ConditionGlobalVariableValue variable && variable.ShowCounter;
+#endif
                 if (_model.Kind != ObjectivePreviewKind.Item && _model.Kind != ObjectivePreviewKind.Map &&
                     _model.Kind != ObjectivePreviewKind.WeaponAssembly && _model.Kind != ObjectivePreviewKind.Kill &&
-                    _model.Kind != ObjectivePreviewKind.Shot && _model.Kind != ObjectivePreviewKind.Action) return;
+                    _model.Kind != ObjectivePreviewKind.Shot && _model.Kind != ObjectivePreviewKind.Action &&
+                    _model.Kind != ObjectivePreviewKind.Progress && !visibleCounter) return;
                 _hostIcon = GetComponent<Image>();
             }
             else _hostIcon = EnsurePreviewHost(sourceIcon);
@@ -279,6 +304,32 @@ namespace ObjectsPreview.UI
                 _model.ConditionId,
                 _model.Kind,
                 _model.ItemTemplateIds.Count));
+        }
+
+        internal static bool IsConversation(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            return title.Contains("交谈") || title.Contains("对话") || title.Contains("交談") || title.Contains("對話") ||
+                title.IndexOf("talk to ", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("talk with ", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("speak to ", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("speak with ", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                title.IndexOf("поговор", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void ResolveStoryDialogue(ObjectivePreviewModel model, string title)
+        {
+            if (model.Special?.Kind != SpecialObjectiveKind.GlobalVariableValue &&
+                model.Kind != ObjectivePreviewKind.Quest) return;
+            // The quest owner and the NPC writing the variable may both differ from
+            // the trader named on screen. Only use the visible objective title.
+            if (!IsConversation(title) || !ProgressObjectiveResolver.TryResolveTraderFromDescription(
+                title, out string id, out string name, requireUnique: true)) return;
+            model.Kind = ObjectivePreviewKind.Progress;
+            model.Progress = new ProgressObjectivePreview
+            {
+                Kind = ProgressObjectiveKind.TraderDialogue, TargetId = id, TraderName = name
+            };
         }
 
         private void ResetPresentation()

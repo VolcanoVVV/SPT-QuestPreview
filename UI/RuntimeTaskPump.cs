@@ -64,6 +64,8 @@ namespace ObjectsPreview.UI
             Pending.Add(new PendingTask<T>(task, callback));
         }
 
+        internal static int Count => Pending.Count;
+
         internal static void Tick()
         {
             for (int i = Pending.Count - 1; i >= 0; i--)

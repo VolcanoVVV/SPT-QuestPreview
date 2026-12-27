@@ -61,6 +61,17 @@ namespace ObjectsPreview.Integrations
         private static bool _currentWorldCaptured;
         private static float _captureAt;
 
+        internal static void Shutdown()
+        {
+            _pendingCaptureWorld = null;
+            _currentWorldCaptured = false;
+            _loaded = _knownZonesLoaded = false;
+            _serverRevision = -1;
+            Records.Clear();
+            ServerRecords.Clear();
+            KnownZoneIds.Clear();
+        }
+
         internal static void RegisterZones(IEnumerable<string> zoneIds)
         {
             if (zoneIds == null) return;

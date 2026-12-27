@@ -11,7 +11,6 @@ using EFT.UI.DragAndDrop;
 using ObjectsPreview.Conditions;
 using ObjectsPreview.Integrations;
 using ObjectsPreview.Models;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -72,7 +71,7 @@ namespace ObjectsPreview.UI
                 }
                 if (Row._model == null || (Row._model.Kind != ObjectivePreviewKind.Item &&
                     Row._model.Kind != ObjectivePreviewKind.WeaponAssembly) ||
-                    _previewItems.Count <= 1 || _itemRotationPaused)
+                    _previewItems.Count <= 1 || _itemRotationPaused || !Settings.RotateRows)
                 {
                     return;
                 }
@@ -215,38 +214,9 @@ namespace ObjectsPreview.UI
 
             private void PrepareBuildButton()
             {
-                GameObject buttonObject = Row.EnsureAuxiliaryButton(BuildButtonName);
-
-                float cellSize = Mathf.Max(1f, Row._hostIcon.rectTransform.sizeDelta.x);
-                float buttonSize = ObjectiveButtonLayout.ButtonSize(cellSize);
-
-                Row._buildButton = buttonObject.GetComponent<Image>();
-                Row._buildButton.sprite = null;
-                Row._buildButton.color = new Color(0.25f, 0.20f, 0.11f, 0.97f);
-                Row._buildButton.raycastTarget = true;
-                Row._buildButton.enabled = true;
-
-                Transform existingText = buttonObject.transform.Find(BuildButtonTextName);
-                GameObject textObject = existingText != null
-                    ? existingText.gameObject
-                    : RuntimeApi.Create(BuildButtonTextName, typeof(RectTransform), typeof(TextMeshProUGUI));
-                textObject.transform.SetParent(buttonObject.transform, false);
-                textObject.SetActive(true);
-                RectTransform textRect = (RectTransform)textObject.transform;
-                textRect.anchorMin = Vector2.zero;
-                textRect.anchorMax = Vector2.one;
-                textRect.offsetMin = Vector2.zero;
-                textRect.offsetMax = Vector2.zero;
-                TMP_Text text = textObject.GetComponent<TMP_Text>();
-                if (Row._description != null)
-                {
-                    text.font = Row._description.font;
-                }
-                text.text = "⚙";
-                text.fontSize = buttonSize * 0.64f;
-                text.alignment = TextAlignmentOptions.Center;
-                text.color = new Color(0.96f, 0.83f, 0.42f, 1f);
-                text.raycastTarget = false;
+                Row._buildButton = Row.EnsureAuxiliaryButton(BuildButtonName,
+                    ObjectiveButtonIcons.Eye, ObjectiveButtonIcons.EyeTint);
+                GameObject buttonObject = Row._buildButton.gameObject;
 
                 Row._buildButtonInput = buttonObject.GetComponent<ObjectiveCellInput>();
                 if (Row._buildButtonInput == null)
@@ -255,6 +225,7 @@ namespace ObjectsPreview.UI
                 }
                 Row._buildButtonInput.Configure(OpenRecommendedBuild, OpenRecommendedBuild, BuildWeaponBuildTooltip,
                     OnBuildButtonEnter, OnItemPointerExit);
+                Row._buildButtonInput.SetShortcutHighlight(Row._buildButton, ObjectiveButtonIcons.EyeTint);
                 buttonObject.SetActive(true);
                 Row.ReflowAuxiliaryButtons();
             }
@@ -295,9 +266,10 @@ namespace ObjectsPreview.UI
                 }
                 var doc = new TooltipContent(string.IsNullOrWhiteSpace(title) ? UiText.Recommendation : title);
                 int count = _weaponBuildReport?.RequiredCount ?? recommendation.RequiredParts.Count;
-                return doc.Add(10, TooltipGlyph.Tool, string.Format(UiText.WorkbenchParts, count))
-                    .Add(30, TooltipGlyph.Box, WeaponBuildDiagnosticsSuffix())
-                    .Add(80, TooltipGlyph.Action, UiText.OpenBuild);
+                doc.Add(10, TooltipGlyph.Tool, string.Format(UiText.WorkbenchParts, count))
+                    .Add(30, TooltipGlyph.Box, WeaponBuildDiagnosticsSuffix());
+                if (Settings.Hints) doc.Add(80, TooltipGlyph.Action, UiText.OpenBuild);
+                return doc;
             }
 
             private string WeaponBuildDiagnosticsSuffix()
@@ -377,7 +349,7 @@ namespace ObjectsPreview.UI
 
             private void PrefetchUpcomingItems()
             {
-                if (_previewItems.Count <= 1) return;
+                if (_previewItems.Count <= 1 || !Settings.RotateRows) return;
                 int next = (_previewItemIndex + 1) % _previewItems.Count;
                 ItemIconCache.Request(_previewItems[next].TemplateId, null, false);
             }
@@ -641,13 +613,13 @@ namespace ObjectsPreview.UI
                     doc.Add(16, TooltipGlyph.Link, string.Format(UiText.CombineTypes, model.ItemTemplateIds.Count), true);
                 doc.Add(30, TooltipGlyph.Box, ItemRequirementFormatter.Build((Row._model?.NestedItem ?? Row._condition) as ConditionItem,
                     _previewItems.Exists(item => item is IRecodableItem)));
-                bool detail = ObjectiveCellInput.Expanded || !Settings.ExpandEnabled;
+                bool detail = ObjectiveCellInput.Expanded;
                 if (build)
                 {
                     AppendAssemblyChecks(doc, detail);
                     if (detail) doc.Add(55, TooltipGlyph.Box, WeaponBuildDiagnosticsSuffix());
                 }
-                if (detail) doc.Add(80, TooltipGlyph.Action, build
+                if (detail && Settings.Hints) doc.Add(80, TooltipGlyph.Action, build
                     ? (_usingRecommendedWeaponPreview ? UiText.ViewSuggested : UiText.ViewDefault)
                     : UiText.ViewItem);
                 return doc;

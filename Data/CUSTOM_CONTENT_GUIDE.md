@@ -1,9 +1,9 @@
-# Volcano-ObjectsPreview 自定义内容教程
+# Volcano-QuestPreview 自定义内容教程
 
-本教程适用于 1.0.0。安装后的数据目录为：
+本教程适用于 SPT 5.0 客户端 1.1.0。翻译插件界面请使用插件目录的 `languages/en.template.json`，不要改动任务条件或配置键。安装后的数据目录为：
 
 ```text
-BepInEx/plugins/Volcano-ObjectsPreview/data/
+BepInEx/plugins/Volcano-QuestPreview/data/
 ```
 
 所有清单都使用 JSONC，可写 `//` 或 `/* ... */` 注释。修改前先备份文件；少一个引号或多一个末尾逗号都可能使整份文件加载失败。开启 F12 的“详细日志”后，可在 `BepInEx/LogOutput.log` 查看加载原因。
@@ -197,7 +197,7 @@ BepInEx/plugins/Volcano-ObjectsPreview/data/
 BepInEx/config/ObjectsPreview/area_geometry.learned.json
 ```
 
-没有匹配 Trigger、对象尚未加载或没有可用 Collider 时不会生成缓存。服务端 1.0.0 也会自动下发最终任务引用的 VisitPlace/InZone 区域目录，因此正常任务通常不必手工加入这里；这个文件主要用于没有服务端伴随组件或需要额外预采集的情况。
+没有匹配 Trigger、对象尚未加载或没有可用 Collider 时不会生成缓存。配套服务端 也会自动下发最终任务引用的 VisitPlace/InZone 区域目录，因此正常任务通常不必手工加入这里；这个文件主要用于没有服务端伴随组件或需要额外预采集的情况。
 
 ## 6. 为第三方 Mod 提供区域几何
 

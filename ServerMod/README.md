@@ -1,14 +1,14 @@
-# Volcano-ObjectsPreview.Server
+# Volcano-QuestPreview.Server
 
-Volcano-ObjectsPreview 1.0.0 的 SPT 4.1 / .NET 10 只读伴随组件。
+Volcano-QuestPreview 1.1.0 的 SPT 5.0 / .NET 10 只读伴随组件。
 
 安装文件：
 
 ```text
-SPT_Runtime/user/mods/Volcano-ObjectsPreview/Volcano-ObjectsPreview.Server.dll
+SPT_Runtime/user/mods/Volcano-QuestPreview/Volcano-QuestPreview.Server.dll
 ```
 
-它注册 `/objects-preview/metadata`，读取全部服务端 Mod 修改后的最终任务表，并提供任务地图、完成条件引用的区域目录及可用的第三方区域几何。它不修改任务、奖励、进度、档案或 `/client/quest/list`。
+它注册 `/objects-preview/metadata` 和 `/objects-preview/metadata/delta`，读取全部服务端 Mod 修改后的最终任务表，并提供任务地图、完成条件引用的区域目录及可用的第三方区域几何。它不修改任务、奖励、进度、档案或 `/client/quest/list`。
 
 客户端缺少此组件时仍可运行；第三方任务的局外地图和区域信息可能减少。WTT 是可选数据源，不是依赖。
 

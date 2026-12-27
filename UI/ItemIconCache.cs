@@ -64,6 +64,9 @@ namespace ObjectsPreview.UI
         private static int _generation;
         private static long _nextSubscriptionId;
 
+        internal static int CachedCount => Sprites.Count;
+        internal static int PendingCount => RenderQueue.Count + (_active == null ? 0 : 1);
+
         internal static void ShutdownCache()
         {
             _generation++;
@@ -285,6 +288,12 @@ namespace ObjectsPreview.UI
             }
         }
 
+        internal static void Trim(int limit)
+        {
+            // EFT owns these sprites. Only evict our references.
+            while (CachedKeys.Count > limit) Sprites.Remove(CachedKeys.Dequeue());
+        }
+
         private static void CompleteTemplate(string templateId, Sprite sprite)
         {
             InFlight.Remove(templateId);
@@ -298,8 +307,7 @@ namespace ObjectsPreview.UI
 #else
                 int limit = 256;
 #endif
-                // EFT owns the sprites. Removing a reference must never destroy a live UI icon.
-                while (CachedKeys.Count > limit) Sprites.Remove(CachedKeys.Dequeue());
+                Trim(limit);
             }
             else
                 FailedUntil[templateId] = DateTime.UtcNow + FailureCooldown;

@@ -8,6 +8,7 @@ internal static partial class ZoneMetadataSourceDiscovery
     internal sealed partial class VisitPackReader(IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>> quests)
     {
         private const string EventTarget = "visitapi_new_trigger";
+        internal IReadOnlyDictionary<string, Dictionary<string, HashSet<string>>>? DialogueGoals { get; init; }
         private readonly HashSet<string> _targets = new(quests.Values.SelectMany(q => q.Keys), StringComparer.OrdinalIgnoreCase);
         private readonly List<ZoneSourceRecord> _zones = [];
         private readonly Dictionary<(string Pack, string Trader, string Quest), string> _finish = [];
@@ -21,7 +22,8 @@ internal static partial class ZoneMetadataSourceDiscovery
                 !parts[1].Equals("packs", StringComparison.OrdinalIgnoreCase)) return false;
             string kind = parts[3].ToLowerInvariant();
             if (kind is not ("zones" or "finish" or "dialogue" or "quests" or "loot")) return false;
-            if ((kind is "finish" or "dialogue") && !_targets.Contains(EventTarget)) return true;
+            if ((kind is "finish" or "dialogue") && !_targets.Contains(EventTarget) &&
+                DialogueGoals is not { Count: > 0 }) return true;
             using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
             {
                 AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip
@@ -49,7 +51,8 @@ internal static partial class ZoneMetadataSourceDiscovery
                 root.TryGetProperty("variable", out var vars) && vars.ValueKind == JsonValueKind.Object)
             {
                 foreach (var entry in vars.EnumerateObject())
-                    if (entry.Value.ValueKind == JsonValueKind.String && quests.ContainsKey(entry.Name))
+                    if (entry.Value.ValueKind == JsonValueKind.String &&
+                        (quests.ContainsKey(entry.Name) || DialogueGoals?.ContainsKey(entry.Name) == true))
                         _finish[(pack, trader, entry.Name)] = entry.Value.GetString()!;
             }
             if (kind == "dialogue")
@@ -125,9 +128,15 @@ internal static partial class ZoneMetadataSourceDiscovery
             {
                 if (group.Count() != 1) continue;
                 var (pack, trader, quest, zone) = group.First();
-                if (!quests.TryGetValue(quest, out var links) || !links.TryGetValue(EventTarget, out var ids) ||
-                    ids.Count is 0 or > 2 || !_finish.TryGetValue((pack, trader, quest), out string? variable) ||
+                if (!_finish.TryGetValue((pack, trader, quest), out string? variable) ||
                     !_actions.Contains((pack, trader, quest, variable))) continue;
+                HashSet<string>? ids;
+                if (DialogueGoals != null && DialogueGoals.TryGetValue(quest, out var goals))
+                {
+                    if (!goals.TryGetValue(variable, out ids) || ids.Count != 1) continue;
+                }
+                else if (!quests.TryGetValue(quest, out var links) ||
+                    !links.TryGetValue(EventTarget, out ids) || ids.Count is 0 or > 2) continue;
                 zone.ObjectiveIds.Clear();
                 zone.ObjectiveIds.AddRange(ids);
                 yield return zone;

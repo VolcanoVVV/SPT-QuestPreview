@@ -26,11 +26,12 @@ function Assert-Contract($value, $description) {
 try {
     # Inspect generated wrappers without executing Unity native methods outside the game.
     $eft = [Reflection.Assembly]::LoadFrom((Join-Path $bep 'interop/Assembly-CSharp.dll'))
-    $client = [Reflection.Assembly]::LoadFrom((Join-Path $project "IL2CPP/bin/$Configuration/net10.0/Volcano-ObjectsPreview.dll"))
+    $client = [Reflection.Assembly]::LoadFrom((Join-Path $project "IL2CPP/bin/$Configuration/net10.0/Volcano-QuestPreview.dll"))
     $flags = [Reflection.BindingFlags]'Public,NonPublic,Static,Instance'
     $plugin = $client.GetType('ObjectsPreview.ObjectsPreviewPlugin',$true)
     Assert-Contract ($plugin.BaseType.FullName -eq 'BepInEx.Unity.IL2CPP.BasePlugin') 'BasePlugin entry'
     Assert-Contract ($plugin.GetField('PluginGuid',$flags).GetRawConstantValue() -eq 'com.volcano.questpreview') 'plugin identity'
+    Assert-Contract ($plugin.GetField('PluginVersion',$flags).GetRawConstantValue() -eq '1.1.0' -and $client.GetName().Version.ToString() -eq '1.1.0.0') 'release identity'
     $view = $eft.GetType('EFT.UI.QuestObjectiveView',$true)
     $show = $view.GetMethod('Show',$flags)
     $patch = $client.GetType('ObjectsPreview.Patches.QuestObjectiveViewShowPatch',$true).GetMethod('Postfix',$flags)
@@ -73,22 +74,33 @@ try {
     }
     $hoverType = $client.GetType('ObjectsPreview.UI.HoverState',$true)
     $hover = [Activator]::CreateInstance($hoverType,$true)
+    $modeType = $client.GetType('ObjectsPreview.DisplayMode',$true)
+    $smart = [Enum]::Parse($modeType,'Smart')
+    $manual = [Enum]::Parse($modeType,'Manual')
+    $detailed = [Enum]::Parse($modeType,'Detailed')
     $advance = $hoverType.GetMethod('Advance',$flags)
     $begin = $hoverType.GetMethod('Begin',$flags)
     $reset = $hoverType.GetMethod('Reset',$flags)
     $begin.Invoke($hover,@([float]1))
-    Assert-Contract (!$advance.Invoke($hover,@([float]1.05,[float]0.2,[float]1,$true,$false))) 'fast hover ignored'
-    Assert-Contract ($advance.Invoke($hover,@([float]1.25,[float]0.2,[float]1,$true,$false))) 'normal hover opens'
-    Assert-Contract (!$advance.Invoke($hover,@([float]1.5,[float]0.2,[float]1,$true,$false))) 'no repeated open'
-    Assert-Contract ($advance.Invoke($hover,@([float]2,[float]0.2,[float]1,$true,$false))) 'expanded after hold'
+    Assert-Contract (!$advance.Invoke($hover,@([float]1.05,[float]0.2,[float]1,$smart,$false))) 'fast hover ignored'
+    Assert-Contract ($advance.Invoke($hover,@([float]1.25,[float]0.2,[float]1,$smart,$false))) 'normal hover opens'
+    Assert-Contract (!$advance.Invoke($hover,@([float]1.5,[float]0.2,[float]1,$smart,$false))) 'no repeated open'
+    Assert-Contract ($advance.Invoke($hover,@([float]2,[float]0.2,[float]1,$smart,$false))) 'expanded after hold'
     Assert-Contract (!$hoverType.GetMethod('Pin',$flags).Invoke($hover,$null) -and $hoverType.GetProperty('Pinned',$flags).GetValue($hover)) 'pin preserves expanded page'
     $reset.Invoke($hover,$null)
-    Assert-Contract (!$advance.Invoke($hover,@([float]3,[float]0,[float]0,$true,$true))) 'disabled owner cannot reopen'
+    Assert-Contract (!$advance.Invoke($hover,@([float]3,[float]0,[float]0,$smart,$true))) 'disabled owner cannot reopen'
     $begin.Invoke($hover,@([float]4))
-    Assert-Contract ($advance.Invoke($hover,@([float]4,[float]1,[float]2,$false,$true)) -and
+    Assert-Contract ($advance.Invoke($hover,@([float]4,[float]1,[float]2,$manual,$true)) -and
         $hoverType.GetProperty('Expanded',$flags).GetValue($hover)) 'shift bypasses timer'
     $begin.Invoke($hover,@([float]5))
     Assert-Contract ($hoverType.GetMethod('Pin',$flags).Invoke($hover,$null)) 'pin from pending opens immediately'
+    $begin.Invoke($hover,@([float]0))
+    Assert-Contract (!$advance.Invoke($hover,@([float]0.1,[float]0.2,[float]1,$detailed,$false))) 'always detailed respects initial delay'
+    Assert-Contract ($advance.Invoke($hover,@([float]0.2,[float]0.2,[float]1,$detailed,$false)) -and
+        $hoverType.GetProperty('Expanded',$flags).GetValue($hover)) 'always detailed skips compact view'
+    $begin.Invoke($hover,@([float]0))
+    Assert-Contract ($advance.Invoke($hover,@([float]6,[float]0.2,[float]1,$manual,$false)) -and
+        !$hoverType.GetProperty('Expanded',$flags).GetValue($hover)) 'manual stays compact after long hover'
     $next = $hoverType.GetMethod('NextPage',$flags)
     Assert-Contract ($next.Invoke($null,@(0,3,-1)) -eq 2 -and $next.Invoke($null,@(2,3,1)) -eq 0 -and
         $next.Invoke($null,@(0,0,1)) -eq 0) 'manual paging and wraparound'
@@ -195,6 +207,32 @@ public sealed class PreviewTestDropdown {
     $doc = $compose.Invoke($null,@($model,$newDoc.Invoke(@('test'))))
     $parts = (Read-TooltipParts $doc) -join '|'
     Assert-Contract (!$parts.Contains('Future condition')) 'hide original description by default'
+    Assert-Contract (!$parts.Contains('出战角色')) 'ordinary PMC objective has no Scav warning'
+    $model.GetType().GetField('RequiresScav',$flags).SetValue($model,$true)
+    $roleDoc = $compose.Invoke($null,@($model,$newDoc.Invoke(@('击杀 · PMC'))))
+    Assert-Contract (((Read-TooltipParts $roleDoc) -join '|').Contains('必须以 Scav 身份完成')) 'Scav player independent of enemy role'
+    $model.GetType().GetField('RequiresScav',$flags).SetValue($model,$false)
+    $conversation = $client.GetType('ObjectsPreview.UI.ObjectivePreviewController',$true).GetMethod('IsConversation',$flags)
+    foreach ($title in '和 Ragman 交谈','Talk to Ragman','Speak with Therapist') {
+        Assert-Contract ($conversation.Invoke($null,@($title))) "story conversation $title"
+    }
+    Assert-Contract (!$conversation.Invoke($null,@('把现金交给 Therapist'))) 'handover is not a trader dialogue'
+    $fitBody = $client.GetType('ObjectsPreview.UI.BodyDiagramLayout',$true).GetMethod('Fit',$flags)
+    foreach ($bounds in @(@(40,40),@(200,240),@(110,450))) {
+        $size = $fitBody.Invoke($null,@([float]$bounds[0],[float]$bounds[1],[float]0.52))
+        Assert-Contract ($size.Item1 -le $bounds[0]+0.001 -and $size.Item2 -le $bounds[1]+0.001 -and
+            [Math]::Abs($size.Item1/$size.Item2-0.52) -lt 0.0001) 'native body fits without stretching'
+    }
+    $access = $client.GetType('ObjectsPreview.Integrations.ExtractionAccess',$true).GetMethod('Allows',$flags)
+    foreach ($case in @(@('Woods',195.6,259.2,$false,$true),@('Woods',93.2,-844,$true,$true),
+        @('Woods',-389.2,11,$true,$false),@('Woods',347.2,360.1,$true,$true),
+        @('bigmap',301.6,-197.9,$false,$true),@('bigmap',309.5,-174.3,$true,$false),
+        @('Sandbox',26.2,-82.5,$true,$true),@('TarkovStreets',211.3,82.3,$false,$false))) {
+        foreach ($scav in $false,$true) {
+            $accepted = $access.Invoke($null,@($case[0],[float]$case[1],[float]$case[2],$scav,'localized',$false,$null))
+            Assert-Contract ($accepted -eq $case[3+[int]$scav]) "exit access $case scav=$scav"
+        }
+    }
     $model.GetType().GetField('Guide',$flags).SetValue($model,'custom note')
     $doc = $compose.Invoke($null,@($model,$newDoc.Invoke(@('test'))))
     $parts = (Read-TooltipParts $doc) -join '|'
@@ -202,6 +240,16 @@ public sealed class PreviewTestDropdown {
     $localeModel = $model
     foreach ($required in '战局中发现','疼痛','幸存','不足 100 米','9x19','custom note') {
         Assert-Contract ($parts.Contains($required)) "mixed typed requirements: $required"
+    }
+    $future = New-PreviewData ObjectivePreviewModel
+    $composition = New-PreviewData ObjectiveConditionComposition
+    $composition.GetType().GetField('UnknownConditionTypes',$flags).GetValue($composition).Add('FutureMod')
+    $future.GetType().GetField('Composition',$flags).SetValue($future,$composition)
+    $future.GetType().GetField('Description',$flags).SetValue($future,'Read this requirement')
+    foreach ($hidden in $false,$true) {
+        $future.GetType().GetField('HiddenByVisibilityCondition',$flags).SetValue($future,$hidden)
+        $parts = (Read-TooltipParts $compose.Invoke($null,@($future,$newDoc.Invoke(@('test'))))) -join '|'
+        Assert-Contract ($parts.Contains('Read this requirement') -eq !$hidden) "unknown objective fallback respects visibility $hidden"
     }
     $interaction = $client.GetType('ObjectsPreview.UI.TooltipInteraction',$true)
     $range = $interaction.GetMethod('Range',$flags)
@@ -291,6 +339,22 @@ public sealed class PreviewTestDropdown {
     Assert-Contract ($normalize.Invoke($null,@("Black`nDivision",$key,'bossBullyBlackDiv')) -eq 'Black Division') 'role line break'
     Assert-Contract ($null -eq $normalize.Invoke($null,@($key,$key,'bossBullyBlackDiv'))) 'reject echoed locale key'
     Assert-Contract ($role.GetMethod('FallbackRoleName',$flags).Invoke($null,@('bossStormtrooper')) -eq 'Stormtrooper') 'missing mod role fallback'
+    $shortcut = $client.GetType('ObjectsPreview.UI.ObjectiveButtonLayout',$true)
+    $glyphSize = $shortcut.GetField('IconSize',$flags).GetRawConstantValue()
+    $hitSize = $shortcut.GetField('HitSize',$flags).GetRawConstantValue()
+    Assert-Contract ($glyphSize -eq 24 -and $hitSize -eq 28) 'uniform shortcut glyph and transparent hit padding'
+    Assert-Contract ($hitSize -lt 30 -and $hitSize -lt 32) 'shortcut fits map and minimum item rows'
+    # Sample the vector shapes without requiring a live Unity graphics device.
+    $icons = $client.GetType('ObjectsPreview.UI.ObjectiveButtonIcons',$true)
+    foreach ($sample in @(
+        @('EyeMask',0,0,0), @('EyeMask',0.51,0,1), @('EyeMask',0.9,0,0),
+        @('EyeMask',0.8,0.5,-1), @('EyeMask',-0.105,0.105,1),
+        @('PinMask',0,0.32,0), @('PinMask',0.32,0.32,1), @('PinMask',0,-0.8,0),
+        @('PinMask',0.4,-0.65,-1), @('PinMask',0,0.98,-1)
+    )) {
+        $mask = $icons.GetMethod($sample[0],$flags).Invoke($null,@([float]$sample[1],[float]$sample[2]))
+        Assert-Contract ($mask -eq $sample[3]) "objective button icon $sample"
+    }
     $bridge = $client.GetType('ObjectsPreview.Integrations.DynamicMapsBridge',$true)
     $buttonLayout = $bridge.GetNestedType('MapButtonLayout',$flags)
     $position = $buttonLayout.GetMethod('Position',$flags)
@@ -363,6 +427,10 @@ public sealed class PreviewTestDropdown {
     if (Test-Path -LiteralPath $layerDll) {
         $dmAssembly = [Reflection.Assembly]::LoadFrom($layerDll)
         $layer = $dmAssembly.GetType('DynamicMaps.Data.MapLayerDef',$true)
+        $api.GetMethod('Reset',$flags).Invoke($null,$null)
+        $capabilities = $api.GetMethod('DescribeCapabilities',$flags).Invoke($null,$null)
+        Write-Output $capabilities
+        Assert-Contract ($capabilities -match 'svg=True' -and $capabilities -match 'overlay=True') 'installed map capabilities'
         $factory = $api.GetMethod('LayerFactory',$flags).Invoke($null,@($layer))
         Assert-Contract ($null -ne $factory) 'Dynamic Maps native SVG layer factory'
         $viewType = $dmAssembly.GetType('DynamicMaps.UI.Components.MapView',$true)
@@ -447,6 +515,18 @@ public sealed class PreviewTestDropdown {
     Assert-Contract ($maps.Contains($first.map)) 'read map for quest ID'
     $refresh = $provider.GetMethod('ConsumeRefreshRequest',$flags)
     Assert-Contract ($refresh.Invoke($null,$null) -and !$refresh.Invoke($null,$null)) 'refresh exactly once'
+    $baseline = '{"schemaVersion":1,"revision":7,"etag":"r7","full":true,"quests":[{"id":"copy-check","map":"Woods"}]}'
+    $noChanges = '{"schemaVersion":1,"revision":7,"baseRevision":7,"etag":"r7","full":false}'
+    Assert-Contract ($apply.Invoke($null,@($baseline)) -and $refresh.Invoke($null,$null)) 'new metadata baseline'
+    $beforeMaps = $provider.GetField('_mapsByQuest',$flags).GetValue($null)
+    $beforeZones = $provider.GetField('_zones',$flags).GetValue($null)
+    foreach ($reply in $noChanges,$baseline) {
+        Assert-Contract ($apply.Invoke($null,@($reply)) -and !$refresh.Invoke($null,$null) -and
+            [object]::ReferenceEquals($beforeMaps,$provider.GetField('_mapsByQuest',$flags).GetValue($null)) -and
+            [object]::ReferenceEquals($beforeZones,$provider.GetField('_zones',$flags).GetValue($null))) 'unchanged metadata reuses both collections'
+    }
+    Assert-Contract (!$apply.Invoke($null,@($noChanges.Replace('r7','different')))) 'reject stale delta'
+    Assert-Contract ($apply.Invoke($null,@($baseline.Replace('r7','different'))) -and $refresh.Invoke($null,$null)) 'same revision after restart refreshes data'
     $bepCore = [Reflection.Assembly]::LoadFrom((Join-Path $bep 'core/BepInEx.Core.dll'))
     $testFolder = Join-Path $project ("artifacts/menu-tests/" + [guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $testFolder)
@@ -454,7 +534,8 @@ public sealed class PreviewTestDropdown {
     $oldConfig = Join-Path $testFolder 'com.volcano.objectpreview.cfg'
     Set-Content -LiteralPath $legacyConfig -Value @('[3. 界面]', '物品格大小 = 39')
     $newConfig = Join-Path $testFolder 'com.volcano.questpreview.cfg'
-    Set-Content -LiteralPath $oldConfig -Value @('[3. 界面]', '物品格大小 = 32','双击间隔 = 0.5','[2. 地图联动]','定位黄光 = false')
+    Set-Content -LiteralPath $oldConfig -Value @('[3. 界面]', '物品格大小 = 32','双击间隔 = 0.5','[2. 地图联动]','定位黄光 = false',
+        '[5. 悬停与阅读]','停留后展开 = false','提示框自动轮播 = false','[3. 界面]','提示框 显示组合方式 = true')
     $oldHash = (Get-FileHash $oldConfig).Hash
     $configType = $bepCore.GetType('BepInEx.Configuration.ConfigFile',$true)
     $cfg = [Activator]::CreateInstance($configType,[object[]]@([string]$newConfig,$false,$null))
@@ -462,6 +543,10 @@ public sealed class PreviewTestDropdown {
     $menu = $client.GetType('ObjectsPreview.ConfigMenu',$true)
     $bindSettings = $settingsType.GetMethod('Bind',$flags)
     $bindSettings.Invoke($null,[object[]]@(,$cfg))
+    function Read-Setting([string]$name) { $settingsType.GetField($name,$flags).GetValue($null) }
+    function Read-Option([string]$name) { $settingsType.GetProperty($name,$flags).GetValue($null) }
+    Assert-Contract ((Read-Option 'Display') -eq $manual -and (Read-Option 'RotateRows') -and
+        !(Read-Option 'Rotate') -and (Read-Setting 'ShowTooltipCombination').Value.ToString() -eq 'Always') 'legacy bool migration'
     $cellSize = $settingsType.GetMethod('CellSizeFor',$flags)
     $change = $menu.GetMethod('ApplyCulture',$flags)
     Assert-Contract (($cellSize.Invoke($null,@($false)) -eq 32) -and ($cellSize.Invoke($null,@($true)) -eq 46)) 'import legacy trader size and separate story default'
@@ -513,8 +598,17 @@ public sealed class PreviewTestDropdown {
             }
             $display
         }
-        Assert-Contract ($labels.Count -eq 29 -and ($labels.Category|Sort-Object -Unique).Count -eq 6) "F12 $lang categories and settings"
-        Assert-Contract (($labels.DispName|Sort-Object -Unique).Count -eq 29) "unique F12 $lang labels"
+        Assert-Contract (@($labels | Where-Object IsAdvanced).Count -eq 9) "F12 $lang advanced filter"
+        Assert-Contract (@($labels | Where-Object CustomDrawer).Count -eq 5) "F12 $lang percentage sliders"
+        foreach ($name in 'DisplayMode','CycleMode','SummaryMode') {
+            $enum = $client.GetType("ObjectsPreview.$name",$true)
+            foreach ($field in $enum.GetFields([Reflection.BindingFlags]'Static,Public')) {
+                $choice = $field.GetCustomAttributes([ComponentModel.DescriptionAttribute],$false)[0].Description
+                Assert-Contract ($choice -and ($choice -match '[\u4e00-\u9fff]') -eq $zh) "choice $lang $name $field"
+            }
+        }
+        Assert-Contract ($labels.Count -eq 30 -and ($labels.Category|Sort-Object -Unique).Count -eq 6) "F12 $lang categories and settings"
+        Assert-Contract (($labels.DispName|Sort-Object -Unique).Count -eq 30) "unique F12 $lang labels"
         Assert-Contract (!$change.Invoke($null,@($lang))) "no rebuild on unchanged locale $lang"
     }
     Assert-Contract ((Get-FileHash $newConfig).Hash -eq $hash -and (Get-FileHash $oldConfig).Hash -eq $oldHash) 'locale switch does not rewrite configuration'
@@ -523,11 +617,73 @@ public sealed class PreviewTestDropdown {
     Assert-Contract (($cellSize.Invoke($null,@($true)) -eq 62) -and ($cellSize.Invoke($null,@($false)) -eq 32)) 'new settings win on reload'
     $legacyOnly = Join-Path $testFolder 'legacy-only'
     [void](New-Item -ItemType Directory -Path $legacyOnly)
+    Assert-Contract ((Read-Option 'Display') -eq $manual -and (Read-Setting 'AutoPlay').Value.ToString() -eq 'Rows' -and
+        (Read-Setting 'ShowTooltipCombination').Value.ToString() -eq 'Always') 'mode roundtrip'
     Copy-Item -LiteralPath $legacyConfig -Destination $legacyOnly
     $legacyTarget = Join-Path $legacyOnly 'com.volcano.questpreview.cfg'
     $legacyCfg = [Activator]::CreateInstance($configType,[object[]]@([string]$legacyTarget,$false,$null))
     $bindSettings.Invoke($null,[object[]]@(,$legacyCfg))
     Assert-Contract ($cellSize.Invoke($null,@($false)) -eq 39) 'oldest config still imports when intermediate GUID is absent'
+    Assert-Contract ((Read-Option 'Display') -eq $smart -and (Read-Option 'Hints') -and
+        (Read-Setting 'AutoPlay').Value.ToString() -eq 'Both' -and (Read-Setting 'ShowTooltipCombination').Value.ToString() -eq 'ExpandedOnly') 'fresh mode defaults'
+    foreach ($test in @(@('Off',$false,$false),@('Tooltips',$false,$true),@('Rows',$true,$false),@('Both',$true,$true))) {
+        $cycle = Read-Setting 'AutoPlay'
+        $cycle.Value = [Enum]::Parse($cycle.SettingType,$test[0])
+        Assert-Contract ((Read-Option 'RotateRows') -eq $test[1] -and (Read-Option 'Rotate') -eq $test[2]) "cycling $test"
+    }
+    $showSummary = $settingsType.GetMethod('ShowCombination',$flags)
+    foreach ($test in @(@('Hidden',$false,$false),@('Always',$true,$true),@('ExpandedOnly',$false,$true))) {
+        $summary = Read-Setting 'ShowTooltipCombination'
+        $summary.Value = [Enum]::Parse($summary.SettingType,$test[0])
+        Assert-Contract ($showSummary.Invoke($null,@($false)) -eq $test[1] -and $showSummary.Invoke($null,@($true)) -eq $test[2]) "summary $test"
+    }
+    $changesFor = $settingsType.GetMethod('ChangesFor',$flags)
+    foreach ($test in @(@('DebugLogging',0),@('DoubleClickSeconds',0),@('HoverDelay',0),@('IconBudget',32),
+        @('ItemCellSize',64),@('ProgressPreviewSize',128),@('AnalyzeBuilds',256),@('ShowHiddenObjectives',6),
+        @('ShowControls',1),@('MapZoom',1),@('EnableFocusGlow',16),@('ModEnabled',14))) {
+        $impact = $changesFor.Invoke($null,[object[]]@(,(Read-Setting $test[0])))
+        Assert-Contract ([int]$impact -eq $test[1]) "refresh scope $test"
+    }
+    [string]$packFolder = Join-Path $testFolder 'languages'
+    [void](New-Item -ItemType Directory -Path $packFolder)
+    $switchPack = $menu.GetMethod('ApplyCultureFrom',$flags)
+    [void]$switchPack.Invoke($null,@('en',[string]$packFolder))
+    $catalog = Get-Content -Raw (Join-Path $project 'Languages/en.template.json') | ConvertFrom-Json -AsHashtable
+    foreach ($prop in $uiText.GetProperties($flags)) {
+        if ($prop.PropertyType -eq [string] -and (!$catalog.Contains($prop.Name) -or
+            $catalog[$prop.Name] -cne $prop.GetValue($null))) { throw "Language template mismatch $($prop.Name)" }
+    }
+    foreach ($pair in $legacyCfg.GetEnumerator()) {
+        $label = $pair.Value.Description.Tags[0]
+        foreach ($str in $label.Category,$label.DispName,$label.Description,$label.PluginInfo.Name) {
+            if ($str -cnotin $catalog.Values) { throw "Missing F12 translation: $str" }
+        }
+    }
+    foreach ($name in 'DisplayMode','CycleMode','SummaryMode') {
+        foreach ($field in $client.GetType("ObjectsPreview.$name",$true).GetFields([Reflection.BindingFlags]'Static,Public')) {
+            $choice = $field.GetCustomAttributes([ComponentModel.DescriptionAttribute],$false)[0].Description
+            Assert-Contract ($catalog["F12.Choice.$name.$($field.Name)"] -ceq $choice) "English mode label $name $field"
+        }
+    }
+    Assert-Contract ($catalog.Count -eq 456) 'complete language pack template'
+    Copy-Item (Join-Path $project 'Languages/fr.example.json') (Join-Path $packFolder 'fr.json')
+    Set-Content (Join-Path $packFolder 'fr-ca.json') '{"F12.Title":"Test titre","Kill":"Cible","CycleTargets":"{3}","MetGreen":"<b>x</b>","FloorFormat":"{2} {1} {0}","Gear":42}'
+    Assert-Contract ($switchPack.Invoke($null,@('fr_CA',[string]$packFolder))) 'load language plus region'
+    $manualLabel = $modeType.GetField('Manual',$flags).GetCustomAttributes([ComponentModel.DescriptionAttribute],$false)[0].Description
+    Assert-Contract ($manualLabel -ceq 'Manuel') 'translated native dropdown option'
+    $target = $legacyCfg.GetEnumerator() | Where-Object { $_.Key.Key -eq '启用模组' } | Select-Object -First 1
+    $entry = $target.Value.Description.Tags[0]
+    Assert-Contract ($entry.PluginInfo.Name -ceq 'Test titre' -and $entry.DispName -ceq 'Activer le mod' -and $entry.Description.Contains('Afficher')) 'F12 pack'
+    Assert-Contract ($uiText.GetProperty('Kill',$flags).GetValue($null) -ceq 'Cible' -and
+        $uiText.GetProperty('BackToQuest',$flags).GetValue($null) -ceq 'Retour' -and
+        $uiText.GetProperty('FloorFormat',$flags).GetValue($null) -ceq '{2} {1} {0}') 'partial and reordered translations'
+    Assert-Contract ($uiText.GetProperty('CycleTargets',$flags).GetValue($null) -ceq $catalog.CycleTargets -and
+        $uiText.GetProperty('MetGreen',$flags).GetValue($null) -ceq $catalog.MetGreen) 'invalid format and markup ignored'
+    Set-Content (Join-Path $packFolder 'de.json') '{"Kill":'
+    [void]$switchPack.Invoke($null,@('de',[string]$packFolder))
+    Assert-Contract ($uiText.GetProperty('Kill',$flags).GetValue($null) -ceq 'Kill' -and $entry.PluginInfo.Name -ceq 'Volcano-QuestPreview') 'malformed pack falls back without stale title'
+    [void]$switchPack.Invoke($null,@('ch',[string]$packFolder))
+    Assert-Contract ($uiText.GetProperty('Kill',$flags).GetValue($null) -ceq '击杀') 'return to native locale'
     Write-Output "Verified bilingual F12 entries (installed manager: $($null -ne $cmEntry))."
     Write-Output "PASS: $script:passed IL2CPP client assertions ($Configuration)."
 } finally {

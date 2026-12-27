@@ -15,6 +15,16 @@ namespace ObjectsPreview.UI
         private static readonly Dictionary<string, Stack<GameObject>> Pools =
             new Dictionary<string, Stack<GameObject>>();
 
+        internal static int Count
+        {
+            get
+            {
+                int count = 0;
+                foreach (var pool in Pools.Values) count += pool.Count;
+                return count;
+            }
+        }
+
         internal static GameObject Rent(string name, Canvas canvas)
         {
             if (!Pools.TryGetValue(name, out Stack<GameObject> pool))
@@ -54,7 +64,15 @@ namespace ObjectsPreview.UI
             {
                 ITooltipPooledView view = component as ITooltipPooledView;
                 if (view != null)
-                    view.ResetForReuse();
+                    {
+                    try { view.ResetForReuse(); }
+                    catch (System.Exception ex)
+                    {
+                        ObjectsPreviewPlugin.WarnOnce("tooltip reset", ex);
+                        Object.Destroy(root);
+                        return;
+                    }
+                }
             }
 
             for (int i = root.transform.childCount - 1; i >= 0; i--)

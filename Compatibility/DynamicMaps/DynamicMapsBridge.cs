@@ -82,6 +82,18 @@ namespace ObjectsPreview.Integrations
 
         internal static bool IsAvailable => Settings.MapsEnabled && Plugins.ContainsKey(PluginId);
 
+        internal static string QuestMarkerPath
+        {
+            get
+            {
+                if (!Plugins.TryGetValue(PluginId, out var info) || string.IsNullOrEmpty(info.Location))
+                    return null;
+                string directory = System.IO.Path.GetDirectoryName(info.Location);
+                return string.IsNullOrEmpty(directory) ? null :
+                    System.IO.Path.Combine(directory, "Markers", "quest.png");
+            }
+        }
+
         internal static bool IsInRaid
         {
             get
@@ -160,21 +172,41 @@ namespace ObjectsPreview.Integrations
             return found.Count > 0;
         }
 
+        internal static string ResourceSummary =>
+            $"marker={_temporaryMarker != null} area={_temporaryAreaOverlay != null} glow={_glow != null}";
+
+        internal static void RefreshGlowSetting()
+        {
+            if (!Settings.FocusGlowEnabled) StopFocusGlow();
+        }
+
+        private static int _focusGeneration;
+
         internal static void RefreshAvailability()
         {
-            if (_glowTexture != null) UnityEngine.Object.Destroy(_glowTexture);
-            _glowTexture = null;
+            if (!Settings.MapsEnabled && _returnButtonObject != null &&
+                _returnButtonObject.GetComponent<MapReturnButtonLifetime>() != null)
+                ClearReturnSession();
+            if (!Settings.MapsEnabled)
+            {
+                _focusGeneration++;
+                TryRemoveTemporaryMarker();
+                TryRemoveTemporaryAreaOverlay();
+            }
             DynamicMapsApi.Reset();
-            ObjectsPreviewPlugin.LogDebug(
-                "Dynamic Maps availability: " + IsAvailable + "; adapter=" + DynamicMapsApi.AdapterId);
+            if (IsAvailable) ObjectsPreviewPlugin.LogDebug(DynamicMapsApi.DescribeCapabilities());
         }
 
         internal static void Shutdown()
         {
-            TryRemoveTemporaryMarker();
-            TryRemoveTemporaryAreaOverlay();
-            ClearReturnSession();
-            DynamicMapsApi.Reset();
+            _focusGeneration++;
+            try { ClearReturnSession(); }
+            finally
+            {
+                if (_glowTexture != null) UnityEngine.Object.Destroy(_glowTexture);
+                _glowTexture = null;
+                DynamicMapsApi.Reset();
+            }
         }
 
         internal static bool TryFocus(
@@ -392,6 +424,7 @@ namespace ObjectsPreview.Integrations
 
                 string conditionId = condition != null ? condition.id.ToString() : "null";
                 ObjectsPreviewPlugin.Instance.StartCoroutine(FocusAfterMapTabShown(
+                    ++_focusGeneration,
                     selectedPosition,
                     selectedMapNames,
                     selectedIndex,
@@ -419,6 +452,7 @@ namespace ObjectsPreview.Integrations
         }
 
         private static IEnumerator FocusAfterMapTabShown(
+            int generation,
             ResolvedPosition selectedPosition,
             IList<string> selectedMapNames,
             int selectedIndex,
@@ -446,6 +480,7 @@ namespace ObjectsPreview.Integrations
                     for (int frame = 0; frame < 90 && !traderScreenClose.IsCompleted; frame++)
                     {
                         yield return null;
+                        if (generation != _focusGeneration || !IsAvailable) yield break;
                     }
 
                     if (traderScreenClose.IsFaulted || traderScreenClose.IsCanceled)
@@ -471,6 +506,7 @@ namespace ObjectsPreview.Integrations
                     }
 
                     yield return null;
+                    if (generation != _focusGeneration || !IsAvailable) yield break;
                 }
             }
 
@@ -496,6 +532,7 @@ namespace ObjectsPreview.Integrations
                 }
 
                 yield return null;
+                if (generation != _focusGeneration || !IsAvailable) yield break;
             }
 
             if (mapScreen == null || mapView == null || !IsMapScreenShowing(mapScreen))
@@ -515,6 +552,7 @@ namespace ObjectsPreview.Integrations
             // ChangeMap rebuilds layers and marker containers synchronously today,
             // but one frame of separation keeps the bridge safe across map versions.
             yield return null;
+            if (generation != _focusGeneration || !IsAvailable) yield break;
             mapView = GetMapView(mapScreen);
             if (selectedPosition == null || mapView == null)
             {
@@ -584,9 +622,12 @@ namespace ObjectsPreview.Integrations
 
                 // Select the matching floor before adding markers and the area overlay.
                 // Dynamic Maps uses Vector3.z as height in its map-coordinate convention.
-                DynamicMapsApi.Method(mapView.GetType(), "SelectLevelByCoords", new[] { typeof(Vector3) })?.Invoke(
-                    mapView,
-                    new object[] { mapPosition });
+                try
+                {
+                    DynamicMapsApi.Method(mapView.GetType(), "SelectLevelByCoords", new[] { typeof(Vector3) })
+                        ?.Invoke(mapView, new object[] { mapPosition });
+                }
+                catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("Dynamic Maps floor selection", ex); }
 
                 if (selectedPosition.IsStatic || selectedPosition.Pickup)
                 {
@@ -595,15 +636,16 @@ namespace ObjectsPreview.Integrations
 
                 if (suppliedArea != null)
                 {
-                    TryAddTemporaryAreaOverlay(mapView, suppliedArea, suppliedAreas);
+                    try { TryAddTemporaryAreaOverlay(mapView, suppliedArea, suppliedAreas); }
+                    catch (Exception ex)
+                    {
+                        TryRemoveTemporaryAreaOverlay();
+                        ObjectsPreviewPlugin.WarnOnce("Dynamic Maps area", ex);
+                    }
                 }
 
                 if (!DynamicMapsApi.Center(GetMapScreen(), mapView, mapPosition, FocusZoomNormalized))
-                {
-                    ObjectsPreviewPlugin.LogWarning(
-                        "The installed Dynamic Maps version does not support automatic centering.");
-                    return;
-                }
+                    DynamicMapsApi.ReportMissing("centering");
 
                 StartFocusGlow(mapView, mapPosition, suppliedArea);
                 ObjectsPreviewPlugin.LogDebug(string.Format(

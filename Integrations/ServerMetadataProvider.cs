@@ -125,12 +125,7 @@ namespace ObjectsPreview.Integrations
             int generation;
             lock (Gate)
             {
-                if (!_started || _loaded || _loading || DateTime.UtcNow < _nextAttemptUtc)
-                {
-                    if (!_started || _loading || DateTime.UtcNow < _nextAttemptUtc ||
-                        (_loaded && DateTime.UtcNow < _nextAttemptUtc))
-                        return;
-                }
+                if (!_started || _loading || DateTime.UtcNow < _nextAttemptUtc) return;
 
                 // BepInEx Awake runs before the SPT HTTP client is ready. The Host
                 // compatibility field is not populated on every SPT 4.1 path, so
@@ -144,7 +139,13 @@ namespace ObjectsPreview.Integrations
                 generation = _generation;
             }
 
-            LoadAsync(generation);
+            try { LoadAsync(generation); }
+            catch (Exception ex)
+            {
+                LogLoadFailure(generation, ex);
+                ScheduleRetry(generation);
+                FinishLoading(generation);
+            }
         }
 
         internal static void Shutdown()
@@ -232,11 +233,20 @@ namespace ObjectsPreview.Integrations
             }
 
             RuntimeTaskPump.Start(
-                LoadJsonAsync(useDelta, knownRevision, knownEtag),
-                (json, error) => CompleteLoad(generation, useDelta, json, error));
+                LoadJsonAsync(useDelta, knownRevision, knownEtag, generation),
+                (json, error) =>
+                {
+                    try { CompleteLoad(generation, useDelta, json, error); }
+                    catch (Exception ex)
+                    {
+                        LogLoadFailure(generation, ex);
+                        ScheduleRetry(generation);
+                        FinishLoading(generation);
+                    }
+                });
         }
 
-        private static async Task<string> LoadJsonAsync(bool useDelta, int knownRevision, string knownEtag)
+        private static async Task<string> LoadJsonAsync(bool useDelta, int knownRevision, string knownEtag, int generation)
         {
             // SPT responses may be Zlib-compressed. GetJsonAsync applies SPT's
             // decompression and status handling before decoding UTF-8 JSON.
@@ -255,7 +265,11 @@ namespace ObjectsPreview.Integrations
             }
             catch
             {
-                lock (Gate) _deltaSupported = false;
+                lock (Gate)
+                {
+                    if (generation != _generation) return null;
+                    _deltaSupported = false;
+                }
                 return await RequestHandler.GetJsonAsync(MetadataRoute);
             }
         }
@@ -270,6 +284,7 @@ namespace ObjectsPreview.Integrations
                 return;
             }
 
+            lock (Gate) if (generation != _generation) return;
             bool applied = ApplyJsonGeneration(json, generation);
             if (!applied && usedDelta)
             {
@@ -280,13 +295,21 @@ namespace ObjectsPreview.Integrations
                     RequestHandler.GetJsonAsync(MetadataRoute),
                     (full, fullError) =>
                     {
-                        if (fullError != null || !ApplyJsonGeneration(full, generation))
+                        try
                         {
-                            LogLoadFailure(generation, fullError ??
-                                new InvalidOperationException("Full metadata snapshot was rejected."));
+                            if (fullError != null || !ApplyJsonGeneration(full, generation))
+                            {
+                                LogLoadFailure(generation, fullError ??
+                                    new InvalidOperationException("Full metadata snapshot was rejected."));
+                                ScheduleRetry(generation);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            LogLoadFailure(generation, ex);
                             ScheduleRetry(generation);
                         }
-                        FinishLoading(generation);
+                        finally { FinishLoading(generation); }
                     });
                 return;
             }
@@ -357,6 +380,24 @@ namespace ObjectsPreview.Integrations
                 ObjectsPreviewPlugin.LogWarning(
                     "ObjectsPreview.Server returned an unsupported metadata schema.");
                 return false;
+            }
+
+            // A matching snapshot needs neither a new dictionary nor a UI rebind.
+            // Revision alone is unsafe across server restarts.
+            lock (Gate)
+            {
+                if (generation != _generation) return false;
+                if (_loaded && _serverRevision > 0 && envelope.Revision == _serverRevision &&
+                    !string.IsNullOrEmpty(_serverEtag) && envelope.Etag == _serverEtag &&
+                    (envelope.Full || (envelope.BaseRevision == _serverRevision &&
+                        !(envelope.Quests?.Count > 0 || envelope.Zones?.Count > 0 ||
+                          envelope.RemovedQuestIds?.Count > 0 || envelope.RemovedZoneKeys?.Count > 0))))
+                {
+                    _failedAttempts = 0;
+                    _nextAttemptUtc = DateTime.UtcNow.Add(RefreshInterval);
+                    return true;
+                }
+                if (!envelope.Full && (!_loaded || envelope.Revision <= _serverRevision)) return false;
             }
 
             Dictionary<string, List<string>> mapsByQuest;

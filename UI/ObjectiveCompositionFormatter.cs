@@ -20,7 +20,7 @@ namespace ObjectsPreview.UI
             }
 
             var lines = new List<string>();
-            if (Settings.TooltipCombinationVisible || ObjectiveCellInput.Expanded)
+            if (Settings.ShowCombination(ObjectiveCellInput.Expanded))
                 AddCombinationSummary(model.Composition, lines);
             AddUnhandledFailureSummary(model.Composition, lines);
             if (ObjectiveCellInput.Expanded && Settings.ExtraConditions)

@@ -17,14 +17,30 @@ namespace ObjectsPreview.UI
         {
             // VisibilityConditions also exist on already unlocked rows. Only the game's
             // active row can invoke this composer. Never expand dependency descriptions.
-            if (model != null)
-                foreach (var provider in Providers) provider(model, content);
+            if (model == null) return content;
+            bool incomplete = model.Composition?.HasUnknownConditions == true;
+            foreach (var provider in Providers)
+            {
+                try { provider(model, content); }
+                catch (Exception ex)
+                {
+                    ObjectsPreviewPlugin.WarnOnce("tooltip " + provider.Method.Name, ex);
+                    incomplete = true;
+                }
+            }
+            // Only the already visible objective's text is eligible, never a child
+            // gated by visibility conditions or text replaced by an authored guide.
+            if (incomplete && !Settings.OriginalText && !model.HiddenByVisibilityCondition &&
+                !model.GuideReplacesDescription && content.Title != model.Description?.Trim())
+                content.Add(90, TooltipGlyph.Notes, model.Description);
             return content;
         }
 
         private static void Restrictions(ObjectivePreviewModel m, TooltipContent doc)
         {
             doc.Add(0, TooltipGlyph.Warning, QuestFailureFormatter.Build(m.Failure, m.MapInternalNames));
+            if (m.RequiresScav) doc.Add(1, TooltipGlyph.Warning, UiText.PlayAsScav);
+            if (m.RaidDialogue) doc.Add(2, TooltipGlyph.Action, UiText.RaidDialogue);
             doc.Add(5, TooltipGlyph.Link, ObjectiveCompositionFormatter.BuildPriorityBlock(m));
             if (m.FoundInRaid) doc.Add(12, TooltipGlyph.Fir, UiText.Fir, true);
         }
@@ -131,8 +147,8 @@ namespace ObjectsPreview.UI
             if (Settings.OriginalText && !m.GuideReplacesDescription && doc.Title != m.Description?.Trim())
                 doc.Add(90, TooltipGlyph.Notes, m.Description);
             doc.Add(91, TooltipGlyph.Notes, m.Guide);
-            if (ObjectiveCellInput.Expanded && Settings.PinEnabled)
-                doc.Add(99, TooltipGlyph.None, UiText.Controls);
+            if (ObjectiveCellInput.Expanded && Settings.Hints)
+                doc.Add(99, TooltipGlyph.None, Settings.PinEnabled ? UiText.Controls : UiText.ControlsWithoutPin);
         }
     }
 }

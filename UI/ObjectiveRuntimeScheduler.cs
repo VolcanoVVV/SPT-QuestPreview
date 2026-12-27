@@ -23,7 +23,7 @@ namespace ObjectsPreview.UI
 
         internal static void Unregister(ObjectivePreviewController row)
         {
-            if (row == null || !Membership.Remove(row))
+            if (ReferenceEquals(row, null) || !Membership.Remove(row))
                 return;
             Rows.Remove(row);
         }
@@ -31,6 +31,8 @@ namespace ObjectsPreview.UI
         // A map transition can deactivate several objects during one callback.
         // Iterate a reusable snapshot and skip anything disabled in the meantime.
         private static readonly List<ObjectivePreviewController> Snapshot = new List<ObjectivePreviewController>();
+
+        internal static int Count => Rows.Count;
 
         internal static void Tick()
         {
@@ -58,6 +60,7 @@ namespace ObjectsPreview.UI
         internal static void Shutdown()
         {
             _shutdown = true;
+            Snapshot.Clear();
             Rows.Clear();
             Membership.Clear();
             _shutdown = false;

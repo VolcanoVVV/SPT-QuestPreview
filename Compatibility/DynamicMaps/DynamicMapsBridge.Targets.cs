@@ -81,6 +81,7 @@ namespace ObjectsPreview.Integrations
             // the extraction markers in its map definition. Resolve the corresponding
             // marker so these objectives focus the named exit, not only the map.
             if (TryResolveExtractionMarker(
+                quest,
                 condition,
                 mapInternalNames,
                 out ResolvedPosition extractionPosition))
@@ -219,7 +220,7 @@ namespace ObjectsPreview.Integrations
         }
 
         internal static List<ObjectiveMapPreviewPoint> GetExtractionPreviewPoints(
-            Condition condition, IList<string> maps)
+            Condition condition, IList<string> maps, bool scav)
         {
             var empty = new List<ObjectiveMapPreviewPoint>();
             if (!IsAvailable || condition == null || maps == null || maps.Count == 0) return empty;
@@ -228,11 +229,11 @@ namespace ObjectsPreview.Integrations
                 var exits = new List<string>();
                 CollectExitNames(condition, exits, new HashSet<Condition>());
                 IEnumerable definitions = DynamicMapsApi.Definitions(GetMapScreen(), Time.frameCount);
-                return ExtractionPreviewProvider.CollectWithDescription(
+                return ExtractionPreviewProvider.CollectForRole(
                     definitions,
                     maps,
                     exits,
-                    condition.FormattedDescription);
+                    condition.FormattedDescription, scav);
             }
             catch (Exception ex)
             {
@@ -242,7 +243,7 @@ namespace ObjectsPreview.Integrations
         }
 
         internal static List<ObjectiveMapPreviewPoint> GetTravelPreviewPoints(
-            Condition condition, IList<string> maps)
+            Condition condition, IList<string> maps, bool scav)
         {
             var points = new List<ObjectiveMapPreviewPoint>();
             if (!IsAvailable || condition == null || maps == null || maps.Count == 0)
@@ -262,7 +263,7 @@ namespace ObjectsPreview.Integrations
             // selected the transit-only branch and discarded every Extract marker.
             if (ShouldIncludeOrdinaryExtractionMarkers(exitStatuses))
             {
-                points.AddRange(GetExtractionPreviewPoints(condition, maps));
+                points.AddRange(GetExtractionPreviewPoints(condition, maps, scav));
             }
 
             // Transit markers require a directed route in the localized objective.
@@ -312,6 +313,7 @@ namespace ObjectsPreview.Integrations
         }
 
         private static bool TryResolveExtractionMarker(
+            Quest quest,
             Condition condition,
             IList<string> mapInternalNames,
             out ResolvedPosition position)
@@ -326,53 +328,13 @@ namespace ObjectsPreview.Integrations
 
             try
             {
-                IEnumerable mapDefs = DynamicMapsApi.Definitions(GetMapScreen(), Time.frameCount);
-                if (mapDefs == null)
-                {
-                    return false;
-                }
-
-                foreach (object mapDef in mapDefs)
-                {
-                    if (!MapMatches(mapDef, mapInternalNames))
-                    {
-                        continue;
-                    }
-                    string mapName = ReadFirstMapInternalName(mapDef);
-                    IEnumerable markers = DynamicMapsApi.Property(mapDef.GetType(), "StaticMarkers")
-                        ?.GetValue(mapDef, null) as IEnumerable;
-                    if (markers == null)
-                    {
-                        continue;
-                    }
-                    foreach (object marker in markers)
-                    {
-                        if (marker == null || !string.Equals(
-                            DynamicMapsApi.Property(marker.GetType(), "Category")
-                                ?.GetValue(marker, null) as string,
-                            "Extract",
-                            StringComparison.OrdinalIgnoreCase))
-                        {
-                            continue;
-                        }
-                        string markerText = DynamicMapsApi.Property(marker.GetType(), "Text")
-                            ?.GetValue(marker, null) as string ?? string.Empty;
-                        if (!AnyExitMatchesMarkerWithDescription(
-                            exitNames,
-                            markerText,
-                            condition != null ? condition.FormattedDescription : null))
-                        {
-                            continue;
-                        }
-                        PropertyInfo positionProperty = DynamicMapsApi.Property(marker.GetType(), "Position");
-                        if (positionProperty != null &&
-                            positionProperty.GetValue(marker, null) is Vector3 markerPosition)
-                        {
-                            position = new ResolvedPosition(markerPosition, mapName, true);
-                            return true;
-                        }
-                    }
-                }
+                var matches = ExtractionPreviewProvider.CollectForRole(
+                    DynamicMapsApi.Definitions(GetMapScreen(), Time.frameCount), mapInternalNames,
+                    exitNames, condition.FormattedDescription, ObjectiveClassifier.RequiresScav(quest));
+                if (matches.Count == 0) return false;
+                var marker = matches[0];
+                position = new ResolvedPosition(marker.MapPosition, marker.MapInternalName, true);
+                return true;
             }
             catch (Exception ex)
             {

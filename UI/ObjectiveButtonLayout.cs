@@ -6,10 +6,9 @@ namespace ObjectsPreview.UI
     {
         internal const float Gap = 4f;
 
-        internal static float ButtonSize(float cellSize)
-        {
-            return Mathf.Clamp(cellSize * 0.5f, 22f, 28f);
-        }
+        // Shared by standalone map pins, side pins and the gunsmith shortcut.
+        internal const int IconSize = 24;
+        internal const int HitSize = 28;
 
         // Sibling buttons stay centered within the row, to the left of the item.
         internal static Vector2 SideButtonCenter(Vector2 hostPosition, Vector2 hostSize,

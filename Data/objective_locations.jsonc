@@ -1,6 +1,6 @@
 // SPT Objects Preview - offline objective location snapshot.
 // Source: TarkovLab/TarkovData data/quests.json (see Data/NOTICE.md for attribution).
-// Loaded at runtime from BepInEx/plugins/Volcano-ObjectsPreview/data/objective_locations.jsonc.
+// Loaded at runtime from BepInEx/plugins/Volcano-QuestPreview/data/objective_locations.jsonc.
 // Coordinate convention: raw world coordinates (x, y, z); the plugin converts to the
 // Dynamic Maps axis order (x, z, y) when centering the map.
 // Record keys: id = objective/condition ID, q = quest ID, m = map slug,

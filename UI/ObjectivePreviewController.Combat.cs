@@ -175,7 +175,7 @@ namespace ObjectsPreview.UI
 
             private void UpdateCombatThumbnailRotation()
             {
-                if (!BodyPartDiagramFactory.HasKillBodyPartRequirement(Row._model) ||
+                if (!Settings.RotateRows || !BodyPartDiagramFactory.HasKillBodyPartRequirement(Row._model) ||
                     Row._killIcon == null || !Row._killIcon.enabled || Row._killIcon.sprite == null ||
                     _bodyDiagram == null)
                 {

@@ -4,6 +4,7 @@ using EFT.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace ObjectsPreview.UI
 {
@@ -16,9 +17,11 @@ namespace ObjectsPreview.UI
         private Action _doubleClick;
         private Action _pointerEnter;
         private Action _pointerExit;
+        private Image _shortcutBackground;
+        private Color _shortcutTint;
         private Func<TooltipContent> _tooltipText;
         private Func<IList<ObjectiveTooltipVisualPage>> _tooltipVisualPages;
-        private float _lastClickTime = -10f;
+        private readonly TileClicks _clicks = new TileClicks();
         private static ObjectiveCellInput _tooltipOwner;
         private static readonly HoverState Hover = new HoverState();
         private static bool _presenting;
@@ -74,7 +77,7 @@ namespace ObjectsPreview.UI
                     return;
                 }
                 bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-                if (Hover.Advance(Time.unscaledTime, Settings.Delay, Settings.Hold, Settings.ExpandEnabled, shift))
+                if (Hover.Advance(Time.unscaledTime, Settings.Delay, Settings.Hold, Settings.Display, shift))
                     current.Present();
                 if (!Hover.Visible) return;
                 if (Input.GetKeyDown(KeyCode.LeftArrow)) PageStep = -1;
@@ -108,13 +111,21 @@ namespace ObjectsPreview.UI
             Func<IList<ObjectiveTooltipVisualPage>> tooltipVisualPages = null)
         {
             HideTooltip();
+            _shortcutBackground = null;
             _singleClick = singleClick;
             _doubleClick = doubleClick;
             _tooltipText = tooltipText;
             _tooltipVisualPages = tooltipVisualPages;
             _pointerEnter = pointerEnter;
             _pointerExit = pointerExit;
-            _lastClickTime = -10f;
+            _clicks.Reset();
+        }
+
+        internal void SetShortcutHighlight(Image background, Color tint)
+        {
+            _shortcutBackground = background;
+            _shortcutTint = tint;
+            background.color = Color.clear;
         }
 
         public void OnPointerClick(PointerEventData eventData)
@@ -136,13 +147,8 @@ namespace ObjectsPreview.UI
             // open directly without calling ShowTooltip; retain ownership for exit.
             ClaimTooltip();
             Hover.MarkVisible();
-            float now = Time.unscaledTime;
-            bool doubleClick = eventData.clickCount >= 2 || now - _lastClickTime <= Settings.DoubleClickWindow;
-            _lastClickTime = now;
-
-            if (doubleClick && _doubleClick != null)
+            if (_doubleClick != null && _clicks.Click("row", Time.unscaledTime, Settings.DoubleClickWindow))
             {
-                _lastClickTime = -10f;
                 _doubleClick();
                 return;
             }
@@ -152,17 +158,21 @@ namespace ObjectsPreview.UI
 
         public void OnPointerEnter(PointerEventData eventData)
         {
-            if (Pinned) return;
             // Ignore an ancestor handler when the actual hit is a nested control.
             GameObject hit = eventData != null ? eventData.pointerCurrentRaycast.gameObject : null;
             if (hit != null && hit.GetComponentInParent<ObjectiveCellInput>() != this) return;
+            // Highlight follows the pointer even while a tooltip is delayed or pinned.
+            if (_shortcutBackground != null) _shortcutBackground.color = _shortcutTint;
+            if (Pinned) return;
             ClaimTooltip();
-            if (Hover.Advance(Time.unscaledTime, Settings.Delay, Settings.Hold, Settings.ExpandEnabled, false))
+            if (Hover.Advance(Time.unscaledTime, Settings.Delay, Settings.Hold, Settings.Display,
+                Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)))
                 Present();
         }
 
         public void OnPointerExit(PointerEventData eventData)
         {
+            if (_shortcutBackground != null) _shortcutBackground.color = Color.clear;
             if (Pinned || !ReferenceEquals(_tooltipOwner, this)) return;
             // Allow crossing the small gap from the objective to its expanded panel.
             if (Expanded) _leaveAt = Time.unscaledTime + .25f;
@@ -225,6 +235,8 @@ namespace ObjectsPreview.UI
 
         private void OnDisable()
         {
+            _clicks.Reset();
+            if (_shortcutBackground != null) _shortcutBackground.color = Color.clear;
             HideTooltip();
         }
 

@@ -11,7 +11,6 @@ using EFT.UI.DragAndDrop;
 using ObjectsPreview.Conditions;
 using ObjectsPreview.Integrations;
 using ObjectsPreview.Models;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -48,48 +47,9 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                GameObject pinObject = Row.EnsureAuxiliaryButton(MapPinName);
-
-                // Independent sibling hit areas avoid nested item/map pointer events.
-                float cellSize = Row._hostIcon.rectTransform.sizeDelta.x;
-                if (cellSize <= 0f)
-                {
-                    cellSize = Row.ItemSlotSize;
-                }
-
-                float pinSize = ObjectiveButtonLayout.ButtonSize(cellSize);
-
-                Row._mapPin = pinObject.GetComponent<Image>();
-                Row._mapPin.sprite = null;
-                Row._mapPin.color = new Color(0.16f, 0.22f, 0.19f, 0.95f);
-                Row._mapPin.type = Image.Type.Simple;
-                Row._mapPin.preserveAspect = false;
-                Row._mapPin.raycastTarget = true;
-                Row._mapPin.enabled = true;
-
-                Transform existingText = pinObject.transform.Find(MapPinTextName);
-                GameObject textObject = existingText != null
-                    ? existingText.gameObject
-                    : RuntimeApi.Create(MapPinTextName, typeof(RectTransform), typeof(TextMeshProUGUI));
-                textObject.transform.SetParent(pinObject.transform, false);
-                textObject.SetActive(true);
-                RectTransform textRect = (RectTransform)textObject.transform;
-                textRect.anchorMin = Vector2.zero;
-                textRect.anchorMax = Vector2.one;
-                textRect.offsetMin = Vector2.zero;
-                textRect.offsetMax = Vector2.zero;
-
-                var pinText = textObject.GetComponent<TMP_Text>();
-                if (Row._description != null)
-                {
-                    pinText.font = Row._description.font;
-                }
-
-                pinText.text = "◎";
-                pinText.fontSize = pinSize * 0.62f;
-                pinText.alignment = TextAlignmentOptions.Center;
-                pinText.color = new Color(0.78f, 0.95f, 0.82f, 0.95f);
-                pinText.raycastTarget = false;
+                Row._mapPin = Row.EnsureAuxiliaryButton(MapPinName,
+                    ObjectiveButtonIcons.Pin, ObjectiveButtonIcons.PinTint);
+                GameObject pinObject = Row._mapPin.gameObject;
 
                 Row._mapPinInput = pinObject.GetComponent<ObjectiveCellInput>();
                 if (Row._mapPinInput == null)
@@ -100,6 +60,7 @@ namespace ObjectsPreview.UI
                 Row._mapPinInput.Configure(FocusMap, FocusMap,
                     () => Row.BuildComposedTooltip(BuildLocationPreviewTooltip()),
                     OnMapPinEnter, OnMapPinExit, () => _mapPreviewPages);
+                Row._mapPinInput.SetShortcutHighlight(Row._mapPin, ObjectiveButtonIcons.PinTint);
 
                 pinObject.SetActive(true);
                 Row.ReflowAuxiliaryButtons();
@@ -136,16 +97,22 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                Row.PrepareTypeButton(GetActionSymbol(true), GetActionBackground(true));
-                ApplyNativeActionIcon();
+                string symbol = GetActionSymbol();
+                Row.PrepareTypeButton(symbol, symbol == null ? Color.clear : GetActionBackground(true));
+                if (symbol == null)
+                    PrepareShortcut(Row._hostIcon, ObjectiveButtonIcons.Pin, ObjectiveButtonIcons.PinTint);
+                else
+                    ApplyNativeActionIcon();
                 Row._input.Configure(FocusMap, FocusMap,
                     () => Row.BuildComposedTooltip(BuildLocationPreviewTooltip()),
                     tooltipVisualPages: () => _mapPreviewPages);
+                if (symbol == null)
+                    Row._input.SetShortcutHighlight(Row._hostIcon, ObjectiveButtonIcons.PinTint);
             }
 
             private void BindActionPreview()
             {
-                Row.PrepareTypeButton(GetActionSymbol(false), GetActionBackground(false));
+                Row.PrepareTypeButton(GetActionSymbol() ?? "i", GetActionBackground(false));
                 ApplyNativeActionIcon();
                 Row._input.Configure(Row.ShowCurrentTooltip, null,
                     () => Row.BuildComposedTooltip(
@@ -236,7 +203,7 @@ namespace ObjectsPreview.UI
                 if (IsTravelPreview)
                 {
                     foreach (ObjectiveMapPreviewPoint point in DynamicMapsBridge.GetTravelPreviewPoints(
-                        Row._condition, Row._model.MapInternalNames))
+                        Row._condition, Row._model.MapInternalNames, Row._model.RequiresScav))
                     {
                         AddMapPreviewPage(AreaMapPreviewFactory.CreateExtractionMarker(point));
                     }
@@ -251,7 +218,7 @@ namespace ObjectsPreview.UI
                 var doc = new TooltipContent(transit ? UiText.TransitLocation : UiText.ExitLocation);
                 int count = _mapPreviewPages.Count;
                 doc.Add(22, TooltipGlyph.Map, string.Format(UiText.PreviewCount, count), true);
-                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                if (ObjectiveCellInput.Expanded)
                     doc.Add(70, TooltipGlyph.Notes, UiText.ExitHint);
                 return doc;
             }
@@ -278,9 +245,14 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                Row._actionIcon = Row.EnsureImage(ActionIconName, 4f);
+                ApplyActionIcon(sprite, Color.white, 4f);
+            }
+
+            private void ApplyActionIcon(Sprite sprite, Color tint, float padding)
+            {
+                Row._actionIcon = Row.EnsureImage(ActionIconName, padding);
                 Row._actionIcon.sprite = sprite;
-                Row._actionIcon.color = Color.white;
+                Row._actionIcon.color = tint;
                 Row._actionIcon.preserveAspect = true;
                 Row._actionIcon.raycastTarget = false;
                 Row._actionIcon.enabled = true;
@@ -290,11 +262,11 @@ namespace ObjectsPreview.UI
                 }
             }
 
-            private string GetActionSymbol(bool mapFallback)
+            private string GetActionSymbol()
             {
                 if (Row._model == null || Row._model.Action == null)
                 {
-                    return mapFallback ? "◎" : "i";
+                    return null;
                 }
 
                 switch (Row._model.Action.Kind)
@@ -308,7 +280,7 @@ namespace ObjectsPreview.UI
                     case ObjectiveActionKind.LeaveItemAtLocation:
                         return "↓";
                     default:
-                        return mapFallback ? "◎" : "i";
+                        return null;
                 }
             }
 
@@ -402,7 +374,7 @@ namespace ObjectsPreview.UI
                     var artillery = new TooltipContent(UiText.PlannedStrikes)
                         .Add(22, TooltipGlyph.Map, DynamicMapsBridge.BuildMapDisplayNames(maps))
                         .Add(23, TooltipGlyph.Warning, string.Format(UiText.StrikeCount, zones));
-                    if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                    if (ObjectiveCellInput.Expanded && Settings.Hints)
                         artillery.Add(80, TooltipGlyph.Action, UiText.StrikeHint);
                     return artillery;
                 }

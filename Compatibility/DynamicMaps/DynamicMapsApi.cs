@@ -20,6 +20,28 @@ namespace ObjectsPreview.Integrations
         private static readonly Dictionary<string, Type> Types = new();
         private static ConditionalWeakTable<object, Snapshot> _definitions = new();
         private static IDynamicMapsVersionAdapter _adapter;
+        private static readonly HashSet<string> Missing = new();
+        private static ConditionalWeakTable<object, WeakReference<Sprite>> _sprites = new();
+
+        internal static void ReportMissing(string feature)
+        {
+            if (Missing.Add(feature))
+                ObjectsPreviewPlugin.LogWarning("Dynamic Maps feature unavailable: " + feature);
+        }
+
+        internal static string DescribeCapabilities()
+        {
+            Type view = FindLoadedType("MapView");
+            Type controller = FindLoadedType("MainMapController");
+            bool center = Method(controller, "Center", new[] { typeof(Vector3), typeof(bool) }) != null ||
+                Method(view, "ShiftMapToCoordinate", new[] { typeof(Vector2), typeof(float), typeof(bool) }) != null;
+            bool marker = QuestFactoryMethod(new[] { typeof(Vector3), typeof(string) }) != null ||
+                QuestFactoryMethod(new[] { typeof(Vector3), typeof(string), typeof(string) }) != null;
+            bool svg = LayerFactory(FindLoadedType("MapLayerDef")) != null;
+            bool floor = Method(view, "SelectLevelByCoords", new[] { typeof(Vector3) }) != null;
+            bool overlay = view != null && Property(view, "MapMarkerContainer") != null;
+            return $"Dynamic Maps adapter={AdapterId} center={center} markerFactory={marker} svg={svg} floor={floor} overlay={overlay}";
+        }
 
         private sealed class Snapshot
         {
@@ -31,6 +53,8 @@ namespace ObjectsPreview.Integrations
         {
             _definitions = new ConditionalWeakTable<object, Snapshot>();
             _adapter = null;
+            _sprites = new ConditionalWeakTable<object, WeakReference<Sprite>>();
+            Missing.Clear();
             Types.Clear();
             Properties.Clear();
             Fields.Clear();
@@ -41,7 +65,7 @@ namespace ObjectsPreview.Integrations
         private static Type Utility(string name)
         {
             if (!Types.TryGetValue(name, out Type type))
-                Types[name] = type = Type.GetType("DynamicMaps.Utils." + name + ", DynamicMaps", false);
+                Types[name] = type = Type.GetType("DynamicMaps.Utils." + name + ", DynamicMaps", false) ?? FindLoadedType(name);
             return type;
         }
 
@@ -78,6 +102,7 @@ namespace ObjectsPreview.Integrations
                 catch (ReflectionTypeLoadException ex) { candidates = ex.Types; }
                 foreach (Type candidate in candidates)
                     if (candidate?.Name == name) return Types[key] = candidate;
+                Types[key] = null;
             }
             return null;
         }
@@ -128,9 +153,9 @@ namespace ObjectsPreview.Integrations
         {
             if (type == null) return null;
             int count = signature?.Length ?? 0;
-            if (signature != null && (count == 0 || count > 3))
+            if (signature != null && count > 3)
                 return type.GetMethod(name, All, null, signature, null);
-            var key = (type, name, count > 0 ? signature[0] : null,
+            var key = (type, signature != null && count == 0 ? name + "()" : name, count > 0 ? signature[0] : null,
                 count > 1 ? signature[1] : null, count > 2 ? signature[2] : null);
             if (!Methods.TryGetValue(key, out MethodInfo value))
                 Methods[key] = value = signature == null ? Find(type, name, (t, n) => t.GetMethod(n, All | BindingFlags.DeclaredOnly)) :
@@ -145,7 +170,7 @@ namespace ObjectsPreview.Integrations
 #endif
 
         internal static object Read(object source, string name) =>
-            source == null ? null : Property(source.GetType(), name)?.GetValue(source, null);
+            source == null ? null : Property(source.GetType(), name)?.GetValue(source, null) ?? ReadField(source, name);
 
         private static object ReadField(object source, string name) =>
             source == null ? null : Field(source.GetType(), name)?.GetValue(source);
@@ -154,11 +179,11 @@ namespace ObjectsPreview.Integrations
         // lazily enumerated definitions over to another screen or another frame.
         internal static IEnumerable Definitions(object screen, int frame)
         {
-            object dropdown = ReadField(screen, "_mapSelectDropdown");
+            object dropdown = Read(screen, "_mapSelectDropdown");
             if (dropdown == null) return null;
             Snapshot snapshot = _definitions.GetOrCreateValue(dropdown);
             if (snapshot.Maps != null && snapshot.Frame == frame) return snapshot.Maps;
-            if (!(Method(dropdown.GetType(), "GetMapDefs")?.Invoke(dropdown, null) is IEnumerable source))
+            if (!(Method(dropdown.GetType(), "GetMapDefs", Type.EmptyTypes)?.Invoke(dropdown, null) is IEnumerable source))
                 return null;
             var maps = new List<object>();
             foreach (object definition in source) maps.Add(definition);
@@ -168,7 +193,17 @@ namespace ObjectsPreview.Integrations
 
         internal static Sprite LoadLayer(object layer)
         {
-            return layer == null ? null : EnsureAdapter().LoadLayer(layer);
+            if (layer == null) return null;
+            if (_sprites.TryGetValue(layer, out var weak) && weak.TryGetTarget(out Sprite cached) && cached != null)
+                return cached;
+            Sprite sprite = EnsureAdapter().LoadLayer(layer);
+            if (sprite != null)
+            {
+                // Keep no ownership of map textures or destroyed screen definitions.
+                _sprites.Remove(layer);
+                _sprites.Add(layer, new WeakReference<Sprite>(sprite));
+            }
+            return sprite;
         }
 
         internal static object CreateMarker(Vector3 position, string name, string description)
@@ -214,7 +249,16 @@ namespace ObjectsPreview.Integrations
 
         internal static bool Center(object screen, object view, Vector3 map, float targetZoom)
         {
-            return view != null && EnsureAdapter().Center(screen, view, map, targetZoom);
+            if (view == null) return false;
+            try
+            {
+                var adapter = EnsureAdapter();
+                if (adapter.Center(screen, view, map, targetZoom)) return true;
+                if (adapter is DynamicMaps14Adapter)
+                    return CenterLegacyOrController(screen, view, map, targetZoom);
+            }
+            catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("Dynamic Maps centering", ex); }
+            return false;
         }
 
         internal static MethodInfo QuestFactoryMethod(Type[] signature) =>
@@ -272,7 +316,7 @@ namespace ObjectsPreview.Integrations
 
         internal static bool CenterLegacyOrController(object screen, object view, Vector3 map, float targetZoom)
         {
-            MethodInfo shift = Method(view.GetType(), "ShiftMapToCoordinate");
+            MethodInfo shift = Method(view.GetType(), "ShiftMapToCoordinate", new[] { typeof(Vector2), typeof(float), typeof(bool) });
             if (shift != null)
             {
                 ZoomLegacy(view, targetZoom);
@@ -286,10 +330,10 @@ namespace ObjectsPreview.Integrations
         {
             // 1.4 owns position and floor on the controller. Center expects world
             // coordinates and may reset zoom, so restore the closer zoom afterwards.
-            object controller = ReadField(screen, "_mainController");
+            object controller = Read(screen, "_mainController");
             MethodInfo center = Method(controller?.GetType(), "Center", new[] { typeof(Vector3), typeof(bool) });
             if (center == null || !ReferenceEquals(Read(screen, "MapView"), view)) return false;
-            object viewport = ReadField(controller, "_viewport");
+            object viewport = Read(controller, "_viewport");
             float previous = Read(viewport, "NormalizedZoom") is float zoom ? zoom : 0f;
             if (Read(view, "SelectedLevel") is int floor)
                 Method(controller.GetType(), "ChangeLevel", new[] { typeof(int) })?.Invoke(controller, new object[] { floor });

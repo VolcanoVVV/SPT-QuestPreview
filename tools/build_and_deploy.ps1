@@ -7,10 +7,12 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $game = (Resolve-Path -LiteralPath $GamePath).Path
 $pluginsDirectory = Join-Path $game 'BepInEx/plugins'
-$clientDirectory = Join-Path $pluginsDirectory 'Volcano-ObjectsPreview'
+$clientDirectory = Join-Path $pluginsDirectory 'Volcano-QuestPreview'
+$previousClient = Join-Path $pluginsDirectory 'Volcano-ObjectsPreview'
 $legacyClientDirectory = Join-Path $pluginsDirectory 'ObjectsPreview'
 $modsDirectory = Join-Path $game 'SPT_Runtime/user/mods'
-$serverDirectory = Join-Path $modsDirectory 'Volcano-ObjectsPreview'
+$previousServer = Join-Path $modsDirectory 'Volcano-ObjectsPreview'
+$serverDirectory = Join-Path $modsDirectory 'Volcano-QuestPreview'
 $legacyDirectory = Join-Path $modsDirectory 'ObjectsPreview.Server'
 foreach ($required in @($pluginsDirectory, $modsDirectory)) {
     if (-not (Test-Path -LiteralPath $required -PathType Container)) { throw "Missing game directory: $required" }
@@ -44,7 +46,7 @@ try {
     } else {
         @('ObjectsPreview.csproj','ServerMod/ObjectsPreview.Server/ObjectsPreview.Server.csproj')
     }
-    $clientOutput = if ($be) { "IL2CPP/bin/$Configuration/net10.0" } else { "bin/$Configuration/Volcano-ObjectsPreview" }
+    $clientOutput = if ($be) { "IL2CPP/bin/$Configuration/net10.0" } else { "bin/$Configuration/Volcano-QuestPreview" }
     $serverTarget = if ($be) { 'BE/' } else { '' }
     $buildArguments = @('-c', $Configuration, "-p:GamePath=$game", "-p:SPTRoot=$game")
     foreach ($file in $projects) {
@@ -63,14 +65,21 @@ try {
         Run-Checked 'dotnet' @('run','--project','tools/TooltipRegression','-c',$Configuration,'--',
             (Join-Path $game 'SPT_Runtime/SPT_Data/database/templates/quests.json'))
     }
-    $clientInstalled = Join-Path $clientDirectory 'Volcano-ObjectsPreview.dll'
-    $serverInstalled = Join-Path $serverDirectory 'Volcano-ObjectsPreview.Server.dll'
-    $serverSource = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/$serverTarget$Configuration/net10.0/Volcano-ObjectsPreview.Server.dll"
+    $clientInstalled = Join-Path $clientDirectory 'Volcano-QuestPreview.dll'
+    $serverInstalled = Join-Path $serverDirectory 'Volcano-QuestPreview.Server.dll'
+    $serverSource = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/$serverTarget$Configuration/net10.0/Volcano-QuestPreview.Server.dll"
     $sameServer = (Test-Path -LiteralPath $serverInstalled -PathType Leaf) -and
         ((Get-FileHash -LiteralPath $serverSource).Hash -eq (Get-FileHash -LiteralPath $serverInstalled).Hash)
     if ($sameServer) { Write-Output 'Server SHA256 already matches. Backing up and verifying without rewriting identical bytes.' }
     # Check both destinations before changing either installation.
-    $blocked = foreach ($path in @($clientInstalled, $serverInstalled)) {
+    $checkPaths = @(
+        $clientInstalled, $serverInstalled
+        (Join-Path $previousClient 'Volcano-ObjectsPreview.dll')
+        (Join-Path $previousServer 'Volcano-ObjectsPreview.Server.dll')
+        (Join-Path $clientDirectory 'Volcano-ObjectsPreview.dll')
+        (Join-Path $serverDirectory 'Volcano-ObjectsPreview.Server.dll')
+    )
+    $blocked = foreach ($path in $checkPaths) {
         if ($path -eq $serverInstalled -and $sameServer) { continue }
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             try {
@@ -87,6 +96,8 @@ try {
     New-Item -ItemType Directory -Path $backup -Force | Out-Null
     foreach ($entry in @(
         @($clientDirectory, 'client'),
+        @($previousClient, 'previous-client'),
+        @($previousServer, 'previous-server'),
         @($legacyClientDirectory, 'legacy-client-directory'),
         @($serverDirectory, 'server'),
         @($legacyDirectory, 'legacy-server'),
@@ -96,9 +107,32 @@ try {
             Copy-Item -LiteralPath $entry[0] -Destination (Join-Path $backup $entry[1]) -Recurse
         }
     }
+    # Rename in place only when the exact old mod is installed. If both folders
+    # exist, leave unrelated files untouched and prefer the new player's files.
+    foreach ($pair in @(
+        @($previousClient, $clientDirectory, 'Volcano-ObjectsPreview.dll'),
+        @($previousServer, $serverDirectory, 'Volcano-ObjectsPreview.Server.dll')
+    )) {
+        $old, $new, $dll = $pair
+        if ((Test-Path -LiteralPath (Join-Path $old $dll) -PathType Leaf) -and !(Test-Path -LiteralPath $new)) {
+            $dir = Get-Item -LiteralPath $old
+            if ($dir.LinkType -or $dir.Parent.FullName -ne (Split-Path -Parent $new)) { throw "Invalid migration path: $old" }
+            Rename-Item -LiteralPath $old -NewName (Split-Path -Leaf $new)
+        }
+    }
+    $oldLanguages = Join-Path $previousClient 'languages'
+    if (Test-Path -LiteralPath $oldLanguages -PathType Container) {
+        $languages = Join-Path $clientDirectory 'languages'
+        New-Item -ItemType Directory -Path $languages -Force | Out-Null
+        foreach ($pack in Get-ChildItem -LiteralPath $oldLanguages -File -Filter '*.json') {
+            $dest = Join-Path $languages $pack.Name
+            if (!(Test-Path -LiteralPath $dest)) { Copy-Item -LiteralPath $pack.FullName -Destination $dest }
+        }
+    }
     $guide = Join-Path $clientDirectory 'data/objective_guides.jsonc'
     $legacyGuide = Join-Path $legacyClientDirectory 'data/objective_guides.jsonc'
-    $customGuideSource = if (Test-Path -LiteralPath $guide) { $guide } elseif (Test-Path -LiteralPath $legacyGuide) { $legacyGuide } else { $null }
+    $previousGuide = Join-Path $previousClient 'data/objective_guides.jsonc'
+    $customGuideSource = if (Test-Path -LiteralPath $guide) { $guide } elseif (Test-Path -LiteralPath $previousGuide) { $previousGuide } elseif (Test-Path -LiteralPath $legacyGuide) { $legacyGuide } else { $null }
     $guideBefore = if ($customGuideSource) { (Get-FileHash -LiteralPath $customGuideSource).Hash } else { $null }
     if ($customGuideSource -and -not [IO.Path]::GetFullPath($customGuideSource).Equals(
         [IO.Path]::GetFullPath($guide), [StringComparison]::OrdinalIgnoreCase)) {
@@ -111,7 +145,7 @@ try {
         Run-Checked 'dotnet' (@('build', $file) + $buildArguments + @('-p:DeployToGame=true', '--no-restore'))
     }
 
-    $clientSource = Join-Path $project "$clientOutput/Volcano-ObjectsPreview.dll"
+    $clientSource = Join-Path $project "$clientOutput/Volcano-QuestPreview.dll"
     $clientHash = Assert-SameFile $clientSource $clientInstalled
     $serverHash = Assert-SameFile $serverSource $serverInstalled
     $sourceData = Join-Path $project "$clientOutput/data"
@@ -119,6 +153,11 @@ try {
         $relative = [IO.Path]::GetRelativePath($sourceData, $file.FullName)
         if ($relative -eq 'objective_guides.jsonc' -and $guideBefore) { continue }
         [void](Assert-SameFile $file.FullName (Join-Path $clientDirectory "data/$relative"))
+    }
+    if ($be) {
+        foreach ($name in 'en.template.json','fr.example.json') {
+            [void](Assert-SameFile (Join-Path $project "Languages/$name") (Join-Path $clientDirectory "languages/$name"))
+        }
     }
     if ($guideBefore -and (Get-FileHash -LiteralPath $guide).Hash -ne $guideBefore) {
         throw 'Custom objective guide changed during deployment.'
@@ -128,13 +167,15 @@ try {
         @(Get-ChildItem -LiteralPath $legacyClientDirectory -Force).Count -eq 0) {
         Remove-Item -LiteralPath $legacyClientDirectory
     }
-    $clientAssemblies = @(Get-ChildItem -LiteralPath $pluginsDirectory -Filter '*ObjectsPreview*.dll' -File -Recurse)
+    $clientAssemblies = @(Get-ChildItem -LiteralPath $pluginsDirectory -Filter '*.dll' -File -Recurse |
+        Where-Object Name -In 'ObjectsPreview.dll','ObjectsPreview.Server.dll','Volcano-ObjectsPreview.dll','Volcano-ObjectsPreview.Server.dll','Volcano-QuestPreview.dll','Volcano-QuestPreview.Server.dll')
     if ($clientAssemblies.Count -ne 1 -or $clientAssemblies[0].FullName -ne $clientInstalled) {
-        throw "Unexpected ObjectsPreview client assemblies remain: $($clientAssemblies.FullName -join ', ')"
+        throw "Unexpected QuestPreview client assemblies remain: $($clientAssemblies.FullName -join ', ')"
     }
-    $assemblies = @(Get-ChildItem -LiteralPath $modsDirectory -Filter '*ObjectsPreview*.dll' -File -Recurse)
+    $assemblies = @(Get-ChildItem -LiteralPath $modsDirectory -Filter '*.dll' -File -Recurse |
+        Where-Object Name -In 'ObjectsPreview.dll','ObjectsPreview.Server.dll','Volcano-ObjectsPreview.dll','Volcano-ObjectsPreview.Server.dll','Volcano-QuestPreview.dll','Volcano-QuestPreview.Server.dll')
     if ($assemblies.Count -ne 1 -or $assemblies[0].FullName -ne $serverInstalled) {
-        throw "Unexpected ObjectsPreview server assemblies remain: $($assemblies.FullName -join ', ')"
+        throw "Unexpected QuestPreview server assemblies remain: $($assemblies.FullName -join ', ')"
     }
 
     # Only remove the exact former install directory if it is empty, never recursively.

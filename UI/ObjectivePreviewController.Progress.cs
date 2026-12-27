@@ -129,6 +129,7 @@ namespace ObjectsPreview.UI
                         break;
                     case ProgressObjectiveKind.TraderLoyalty:
                     case ProgressObjectiveKind.TraderStanding:
+                    case ProgressObjectiveKind.TraderDialogue:
                         fallback = UiText.TraderIcon;
                         background = new Color(0.24f, 0.21f, 0.15f, 0.96f);
                         break;
@@ -158,8 +159,7 @@ namespace ObjectsPreview.UI
                 }
                 RequestProgressIcon();
                 Action openDestination = Row._model.Progress.Kind == ProgressObjectiveKind.HideoutArea ||
-                    Row._model.Progress.Kind == ProgressObjectiveKind.TraderLoyalty ||
-                    Row._model.Progress.Kind == ProgressObjectiveKind.TraderStanding
+                    Row._model.Progress.IsTrader
                     ? (Action)OpenProgressDestination
                     : null;
                 Row._input.Configure(Row.ShowCurrentTooltip, openDestination,
@@ -338,10 +338,7 @@ namespace ObjectsPreview.UI
                 {
                     return;
                 }
-                Row._countText.text = string.Format(
-                    "{0}/{1}",
-                    Math.Floor(GetConditionProgress()),
-                    Math.Max(1, Row._model.RequiredCount));
+                Row._countText.text = CountProgress();
             }
 
             private TooltipContent BuildSpecialTooltip()
@@ -528,7 +525,7 @@ namespace ObjectsPreview.UI
                     .Bind(10, TooltipGlyph.Progress, CountProgress, compact: true)
                     .Add(15, TooltipGlyph.Box, string.Format(UiText.AcceptedTypes, sell.AcceptedTemplateCount), true)
                     .Bind(35, TooltipGlyph.Box, BuildOwnedSellItemsTooltip, Row.ItemView.Revision);
-                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                if (ObjectiveCellInput.Expanded && Settings.Hints)
                     doc.Add(80, TooltipGlyph.Action, UiText.GoTrader);
                 return doc;
             }
@@ -626,8 +623,7 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                if (Row._model.Progress.Kind != ProgressObjectiveKind.TraderLoyalty &&
-                    Row._model.Progress.Kind != ProgressObjectiveKind.TraderStanding)
+                if (!Row._model.Progress.IsTrader)
                 {
                     return;
                 }
@@ -743,6 +739,13 @@ namespace ObjectsPreview.UI
             private TooltipContent BuildProgressTooltip()
             {
                 var preview = Row._model.Progress;
+                if (preview.Kind == ProgressObjectiveKind.TraderDialogue)
+                {
+                    var dialogue = new TooltipContent(preview.TraderName)
+                        .Add(10, TooltipGlyph.Action, UiText.StoryConversation);
+                    if (Settings.Hints) dialogue.Add(80, TooltipGlyph.Action, UiText.GoTrader);
+                    return dialogue;
+                }
                 string kind;
                 switch (preview.Kind)
                 {
@@ -783,7 +786,7 @@ namespace ObjectsPreview.UI
                     return (string.IsNullOrEmpty(name) ? "" : name + "  ") +
                         $"<color={color}>{value}</color> / {requirement}";
                 });
-                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                if (ObjectiveCellInput.Expanded && Settings.Hints)
                 {
                     if (preview.Kind == ProgressObjectiveKind.HideoutArea)
                         doc.Add(80, TooltipGlyph.Action, UiText.GoStation);
@@ -810,7 +813,7 @@ namespace ObjectsPreview.UI
                     .Add(30, TooltipGlyph.Link, QuestObjectiveResolver.BuildConstraintExplanation(quest));
                 if (quest.AvailableAfterSeconds > 0)
                     doc.Add(20, TooltipGlyph.Clock, UiText.Wait + FormatDuration(quest.AvailableAfterSeconds));
-                if (ObjectiveCellInput.Expanded || !Settings.ExpandEnabled)
+                if (ObjectiveCellInput.Expanded && Settings.Hints)
                     doc.Add(80, TooltipGlyph.Action, UiText.GoTrader);
                 return doc;
             }

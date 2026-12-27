@@ -18,13 +18,18 @@ namespace ObjectsPreview.UI
             _active = true;
         }
 
-        internal void MarkVisible() => Visible = _active;
+        internal void MarkVisible()
+        {
+            Visible = _active;
+            if (_active && Settings.Display == DisplayMode.Detailed) Expanded = true;
+        }
 
-        internal bool Advance(float now, float delay, float hold, bool autoExpand, bool shift)
+        internal bool Advance(float now, float delay, float hold, DisplayMode mode, bool shift)
         {
             if (!_active || Expanded) return false;
             float elapsed = now - _entered;
-            if (shift || (autoExpand && elapsed >= Math.Max(delay, hold)))
+            if (shift || (mode == DisplayMode.Smart && elapsed >= Math.Max(delay, hold)) ||
+                (mode == DisplayMode.Detailed && elapsed >= delay))
             {
                 Visible = Expanded = true;
                 return true;

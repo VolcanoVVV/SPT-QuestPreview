@@ -1662,7 +1662,7 @@ namespace ObjectsPreview.UI
                     AddUniqueDisplayName(roles, CombatPortraitProvider.GetDisplayName(role));
                 if (roles.Count == 0 && !string.IsNullOrEmpty(combat.Target))
                     AddUniqueDisplayName(roles, CombatPortraitProvider.GetDisplayName(combat.Target));
-                bool detailed = ObjectiveCellInput.Expanded || !Settings.ExpandEnabled;
+                bool detailed = ObjectiveCellInput.Expanded;
                 if (roles.Count > 0 && (roles.Count <= 3 || detailed) &&
                     !(roles.Count == 1 && title.EndsWith(" · " + roles[0], StringComparison.Ordinal)))
                     doc.Add(15, TooltipGlyph.Target, string.Join(" / ", roles));
@@ -1799,6 +1799,22 @@ namespace ObjectsPreview.UI
         }
     }
 
+    internal static class BodyDiagramLayout
+    {
+        // All seven sprites share one transform, including their offsets.
+        internal static (float Width, float Height) Fit(float width, float height, float aspect)
+        {
+            float fittedHeight = Math.Min(height, width / aspect);
+            return (fittedHeight * aspect, fittedHeight);
+        }
+
+        internal static void Apply(RectTransform root, float aspect)
+        {
+            var size = Fit(root.sizeDelta.x, root.sizeDelta.y, aspect);
+            root.sizeDelta = new Vector2(size.Width, size.Height);
+        }
+    }
+
     internal static class BodyPartDiagramFactory
     {
         private static readonly Color HealthyColor = new Color(0.42f, 0.90f, 0.28f, 0.96f);
@@ -1851,6 +1867,8 @@ namespace ObjectsPreview.UI
                     ObjectsPreviewPlugin.LogWarning(
                         "Battle HUD CharacterHealthPanel sprites are not loaded yet; using the built-in seven-part fallback diagram.");
                 }
+                // The fallback head occupies 22% of width and 14% of height.
+                BodyDiagramLayout.Apply(root, 14f / 22f);
                 BuildFallbackDiagram(root, targets);
             }
             return rootObject;
@@ -1931,7 +1949,7 @@ namespace ObjectsPreview.UI
             for (int i = 0; i < panels.Length; i++)
             {
                 CharacterHealthPanel panel = panels[i];
-                RectTransform sourceRoot = panel != null ? panel.transform as RectTransform : null;
+                RectTransform sourceRoot = panel != null ? panel.GetComponent<RectTransform>() : null;
                 if (sourceRoot == null)
                 {
                     continue;
@@ -1993,6 +2011,7 @@ namespace ObjectsPreview.UI
                 float bodyHeight = maxY - minY;
                 if (snapshot.Parts.Count > 0 && bodyWidth > 0.01f && bodyHeight > 0.01f)
                 {
+                    snapshot.Aspect = bodyWidth / bodyHeight;
                     for (int partIndex = 0; partIndex < snapshot.Parts.Count; partIndex++)
                     {
                         NativePartSnapshot part = snapshot.Parts[partIndex];
@@ -2027,6 +2046,7 @@ namespace ObjectsPreview.UI
             HashSet<string> targets,
             NativeDiagramSnapshot snapshot)
         {
+            BodyDiagramLayout.Apply(targetRoot, snapshot.Aspect);
             for (int i = 0; i < snapshot.Parts.Count; i++)
             {
                 NativePartSnapshot part = snapshot.Parts[i];
@@ -2061,7 +2081,8 @@ namespace ObjectsPreview.UI
         private sealed class NativeDiagramSnapshot
         {
             internal readonly List<NativePartSnapshot> Parts = new List<NativePartSnapshot>();
-            internal bool IsValid => Parts.Count == 7;
+            internal float Aspect;
+            internal bool IsValid => Parts.Count == 7 && Aspect > 0 && !float.IsInfinity(Aspect);
         }
 
         internal sealed class FallbackPartDefinition

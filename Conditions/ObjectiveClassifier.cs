@@ -10,6 +10,17 @@ namespace ObjectsPreview.Conditions
 {
     internal static class ObjectiveClassifier
     {
+        internal static bool RequiresScav(Quest quest)
+        {
+#if IL2CPP
+            // Player role is independent of the kill target and the issuing trader.
+            return quest != null && (quest.PlayerSide == EFT.ETaskPlayerSide.Savage ||
+                quest.Template?.PlayerGroup == EFT.EPlayerGroup.Scav);
+#else
+            return false;
+#endif
+        }
+
         internal static ObjectivePreviewModel Classify(Quest quest, Condition condition)
         {
             var model = new ObjectivePreviewModel
@@ -18,6 +29,7 @@ namespace ObjectsPreview.Conditions
                 QuestId = quest != null ? quest.Id : string.Empty,
                 ConditionId = condition != null ? condition.id.ToString() : string.Empty,
                 Description = SafeDescription(condition),
+                RequiresScav = RequiresScav(quest),
                 RequiredCount = condition != null ? Math.Max(1, (int)Math.Ceiling(condition.value)) : 1,
                 HiddenByVisibilityCondition = condition != null &&
                     condition.VisibilityConditions != null && condition.VisibilityConditions.Length > 0
@@ -120,6 +132,14 @@ namespace ObjectsPreview.Conditions
                 condition as ConditionGlobalVariableValue;
             if (globalVariable != null)
             {
+                if (StaticObjectiveLocationProvider.TryGetDialogueMap(model.ConditionId, out string map))
+                {
+                    model.Kind = ObjectivePreviewKind.Map;
+                    model.RaidDialogue = true;
+                    model.MapInternalNames.Clear();
+                    model.MapInternalNames.Add(map);
+                    return model;
+                }
                 model.Kind = ObjectivePreviewKind.Special;
                 model.Special = new SpecialObjectivePreview
                 {

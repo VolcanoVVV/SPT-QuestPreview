@@ -8,7 +8,7 @@
     <ProjectGuid>{5E684C92-3F0B-4AA2-B46F-19D4F211A8A7}</ProjectGuid>
     <OutputType>Library</OutputType>
     <RootNamespace>ObjectsPreview</RootNamespace>
-    <AssemblyName>Volcano-ObjectsPreview</AssemblyName>
+    <AssemblyName>Volcano-QuestPreview</AssemblyName>
     <TargetFrameworkVersion>v4.7.1</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
@@ -17,15 +17,16 @@
     <GamePath41 Condition="'$(GamePath41)' == ''">..\..\EFToffline - 4.1debug</GamePath41>
     <GamePath Condition="'$(GamePath)' == ''">$(GamePath41)</GamePath>
     <DeployToGame Condition="'$(DeployToGame)' == ''">true</DeployToGame>
-    <PluginOutputPath Condition="'$(PluginOutputPath)' == ''">$(GamePath)\BepInEx\plugins\Volcano-ObjectsPreview</PluginOutputPath>
+    <PluginOutputPath Condition="'$(PluginOutputPath)' == ''">$(GamePath)\BepInEx\plugins\Volcano-QuestPreview</PluginOutputPath>
     <LegacyPluginOutputPath Condition="'$(LegacyPluginOutputPath)' == ''">$(GamePath)\BepInEx\plugins\ObjectsPreview</LegacyPluginOutputPath>
+    <PreviousPluginOutputPath>$(GamePath)\BepInEx\plugins\Volcano-ObjectsPreview</PreviousPluginOutputPath>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
     <DebugSymbols>true</DebugSymbols>
     <DebugType>full</DebugType>
     <Optimize>false</Optimize>
-    <OutputPath>bin\Debug\Volcano-ObjectsPreview\</OutputPath>
+    <OutputPath>bin\Debug\Volcano-QuestPreview\</OutputPath>
     <DefineConstants>DEBUG;TRACE;SPT_4_1</DefineConstants>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
@@ -33,7 +34,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>
-    <OutputPath>bin\Release\Volcano-ObjectsPreview\</OutputPath>
+    <OutputPath>bin\Release\Volcano-QuestPreview\</OutputPath>
     <DefineConstants>TRACE;SPT_4_1</DefineConstants>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
@@ -71,6 +72,7 @@
     <Compile Include="Models\ObjectiveCompositionModel.cs" />
     <Compile Include="Models\WeaponBuildReport.cs" />
     <Compile Include="UI\ObjectiveButtonLayout.cs" />
+    <Compile Include="UI\ObjectiveButtonIcons.cs" />
     <Compile Include="Patches\HiddenObjectiveVisibilityPatch.cs" />
     <Compile Include="Patches\QuestObjectiveViewPatch.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
@@ -104,6 +106,7 @@
     <Compile Include="UI\ObjectivePreviewController*.cs" />
     <Compile Include="ObjectsPreviewPlugin.cs" />
     <Compile Include="UiText.cs" />
+    <Compile Include="LanguagePack.cs" />
     <Compile Include="Settings.cs" />
     <Compile Include="Compatibility\ConfigurationManager\*.cs" />
     <Compile Include="RuntimeApi.cs" />
@@ -174,6 +177,9 @@
     </Reference>
   </ItemGroup>
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <Copy SourceFiles="$(PreviousPluginOutputPath)\data\objective_guides.jsonc" DestinationFolder="$(PluginOutputPath)\data"
+          Condition="'$(DeployToGame)' == 'true' And Exists('$(PreviousPluginOutputPath)\data\objective_guides.jsonc') And !Exists('$(PluginOutputPath)\data\objective_guides.jsonc')" />
+
     <MakeDir Directories="$(OutDir)data" />
     <MakeDir Directories="$(OutDir)data\portraits" />
     <Copy SourceFiles="Data\objective_locations.jsonc" DestinationFolder="$(OutDir)data\" SkipUnchangedFiles="true" />
@@ -201,6 +207,7 @@
     <Delete Files="$(PluginOutputPath)\ObjectsPreview.dll" Condition="'$(DeployToGame)' == 'true' And Exists('$(PluginOutputPath)')" />
     <Delete Files="$(LegacyPluginOutputPath)\ObjectsPreview.dll" Condition="'$(DeployToGame)' == 'true' And Exists('$(LegacyPluginOutputPath)')" />
     <Delete Files="$(LegacyPluginOutputPath)\Volcano-ObjectsPreview.dll" Condition="'$(DeployToGame)' == 'true' And Exists('$(LegacyPluginOutputPath)')" />
+    <Delete Files="$(PreviousPluginOutputPath)\Volcano-ObjectsPreview.dll;$(PluginOutputPath)\Volcano-ObjectsPreview.dll" Condition="'$(DeployToGame)' == 'true'" />
   </Target>
   <ItemGroup>
     <PortraitFiles Include="Data\portraits\*.png" />

@@ -12,7 +12,7 @@ $eternal = Join-Path $runtime 'user/mods/EternalCycleServer'
 $dotnetSdk = Join-Path (Split-Path (Get-Command dotnet).Source) ('sdk/' + (& dotnet --version))
 $be = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $runtime 'SPTarkov.Server.Core.dll')).Version.Major -eq 5
 $target = if ($be) { 'BE/' } else { '' }
-$serverDll = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/$target$Configuration/net10.0/Volcano-ObjectsPreview.Server.dll"
+$serverDll = Join-Path $project "ServerMod/ObjectsPreview.Server/bin/$target$Configuration/net10.0/Volcano-QuestPreview.Server.dll"
 $resolver = [ResolveEventHandler]{
     param($sender, $eventArgs)
     $name = ([Reflection.AssemblyName]::new($eventArgs.Name)).Name + '.dll'
@@ -31,7 +31,7 @@ function Check($condition, [string]$message) {
 
 try {
     Check ($serverProjectSource.Contains('LegacyServerModOutput') -and
-        $serverProjectSource.Contains('Volcano-ObjectsPreview')) 'deployment removes the exact legacy duplicate assembly'
+        $serverProjectSource.Contains('Volcano-QuestPreview')) 'deployment removes the exact legacy duplicate assembly'
     [void][Reflection.Assembly]::LoadFrom((Join-Path $runtime 'SPTarkov.DI.dll'))
     $core = [Reflection.Assembly]::LoadFrom((Join-Path $runtime 'SPTarkov.Server.Core.dll'))
     $wttAssembly = if (Test-Path (Join-Path $wtt 'WTT-ServerCommonLib.dll')) { [Reflection.Assembly]::LoadFrom((Join-Path $wtt 'WTT-ServerCommonLib.dll')) }
@@ -45,8 +45,8 @@ try {
     Check ($modMetadataTypes.Count -eq 1) 'server assembly contains exactly one IModMetadata implementation'
     Check ($modMetadataTypes[0].IsPublic) 'SPT can discover the public mod metadata type'
     $modMetadata = [Activator]::CreateInstance($modMetadataTypes[0])
-    Check ($modMetadata.ModGuid -eq 'com.volcano.objectpreview-server' -and $modMetadata.Name -eq 'Volcano-ObjectsPreview') 'mod metadata has stable identity'
-    Check ($modMetadata.Version.ToString() -eq '1.0.0') 'mod metadata reports the component version'
+    Check ($modMetadata.ModGuid -eq 'com.volcano.objectpreview-server' -and $modMetadata.Name -eq 'Volcano-QuestPreview') 'mod metadata has stable identity'
+    Check ($modMetadata.Version.ToString() -eq '1.1.0') 'mod metadata reports the component version'
     if ($be) {
         Check ($modMetadata.SptVersion.IsSatisfied('5.0.0-BLEEDINGEDGEMODS')) 'metadata accepts the SPT 5.0 BE prerelease'
         Check (-not $modMetadata.SptVersion.IsSatisfied('4.1.0')) 'BE metadata excludes 4.1'
@@ -98,6 +98,23 @@ try {
     Check ($hits[0].Scale.X -eq 9 -and [Math]::Abs($hits[0].Rotation.Y-90) -lt 0.001) 'VisitAPI quaternion and box size'
     Check ($hits[2].Id -eq 'd' -and $hits[2].ObjectiveIds.Count -eq 2 -and $hits[2].ObjectiveIds -contains 'q-child' -and
         $hits[2].ObjectiveIds -notcontains 'other') 'event restricted to quest and counter child'
+    # VisitAPI rewrites a dialogue-only counter to a profile variable before export.
+    $goals = [Activator]::CreateInstance($links.GetType())
+    $goals['q'] = [Activator]::CreateInstance($links['q'].GetType())
+    $goals['q']['f'] = [Collections.Generic.HashSet[string]]::new([string[]]@('final-root'))
+    $rewritten = [Activator]::CreateInstance($readerType,[object[]]@([Activator]::CreateInstance($links.GetType())))
+    $readerType.GetProperty('DialogueGoals',$private).SetValue($rewritten,$goals)
+    foreach ($kind in 'dialogue','finish','zones') {
+        $doc = [Text.Json.JsonDocument]::Parse($parts[$kind])
+        $readerType.GetMethod('ReadPart',$private).Invoke($rewritten,@('P','T',$kind,$doc.RootElement))
+        $doc.Dispose()
+    }
+    $events = @($readerType.GetMethod('Resolve',$private).Invoke($rewritten,$null) | ForEach-Object { $_ })
+    Check ($events.Count -eq 1 -and $events[0].Id -eq 'd' -and ($events[0].ObjectiveIds -join ',') -eq 'final-root') 'rewritten variable links only the final dialogue objective'
+    [void]$goals['q']['f'].Add('ambiguous')
+    Check (@($readerType.GetMethod('Resolve',$private).Invoke($rewritten,$null) | ForEach-Object { $_ }).Count -eq 0) 'duplicate variable objectives are not guessed'
+    $goals['q'].Clear()
+    Check (@($readerType.GetMethod('Resolve',$private).Invoke($rewritten,$null) | ForEach-Object { $_ }).Count -eq 0) 'unmatched profile variable cannot offer a map pin'
     $doc = [Text.Json.JsonDocument]::Parse($parts.zones.Replace('"d"','"duplicate-event"'))
     $readerType.GetMethod('ReadPart',$private).Invoke($reader,@('P','T','zones',$doc.RootElement))
     $doc.Dispose()
@@ -183,6 +200,11 @@ try {
     $itemObjective.ConditionType = 'HandoverItem'
     $itemObjective.Target = [Activator]::CreateInstance($targetType, [object[]]@($null, 'item_template_not_zone'))
     $finishConditions.Add($itemObjective)
+    $globalObjective = [Activator]::CreateInstance($questConditionType, $true)
+    $globalObjective.Id = [Activator]::CreateInstance($mongoType, [object[]]@('668858720221bbe5f306b2fd'))
+    $globalObjective.ConditionType = 'GlobalVariableValue'
+    $globalObjective.Target = [Activator]::CreateInstance($targetType, [object[]]@($null, 'variable_not_zone'))
+    $finishConditions.Add($globalObjective)
     foreach ($kind in @('LocationTrigger','SearchAndDestroy','LaunchFlare')) {
         $spatial = [Activator]::CreateInstance($questConditionType, $true)
         $spatial.ConditionType = $kind
@@ -297,10 +319,12 @@ public sealed class ObjectsPreviewServerTestProviderV2 : IServiceProvider
     $delta = $deltaJson | ConvertFrom-Json
 
     Check ($metadata.schemaVersion -eq 1) 'server schema is versioned'
-    Check ($metadata.componentVersion -eq '1.0.0') 'transport metadata reports the 1.0.0 component version'
+    Check ($metadata.componentVersion -eq '1.1.0') 'transport metadata reports the 1.1.0 component version'
     Check ($metadata.revision -gt 0 -and $metadata.etag.Length -gt 0 -and $metadata.full) 'full metadata carries a stable revision and etag'
     Check (-not $delta.full -and $delta.baseRevision -eq $metadata.revision -and $delta.revision -eq $metadata.revision) 'incremental metadata accepts an unchanged client baseline'
+    Check ($deltaJson.Length -lt $json.Length -and !$delta.locationZoneIds.Count -and !$delta.zones.Count -and !$delta.quests.Count) 'unchanged response omits catalog and geometry'
     Check ($metadata.locationZoneIds -contains 'uncatalogued_visit_zone') 'nested VisitPlace target is exported without requiring a custom zone provider'
+    Check ($metadata.locationZoneIds -notcontains 'variable_not_zone') 'dialogue variables stay out of the zone catalog'
     Check ($metadata.locationZoneIds -contains 'zone_LocationTrigger' -and $metadata.locationZoneIds -contains 'zone_SearchAndDestroy') '5.0 trigger and destruction targets are exported'
     Check ($metadata.locationZoneIds -contains 'zone_LaunchFlare') 'flare target resolves without per-trader registration'
     Check ($metadata.locationZoneIds.Count -eq 6 -and $metadata.locationZoneIds -notcontains 'item_template_not_zone') 'zone catalog includes scalar/list targets, deduplicates zones and excludes item templates'

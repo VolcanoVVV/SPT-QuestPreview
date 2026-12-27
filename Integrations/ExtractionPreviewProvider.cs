@@ -23,6 +23,10 @@ namespace ObjectsPreview.Integrations
 
         internal static List<ObjectiveMapPreviewPoint> CollectWithDescription(
             IEnumerable definitions, IList<string> maps, IList<string> exits, string description)
+            => CollectForRole(definitions, maps, exits, description, null);
+
+        internal static List<ObjectiveMapPreviewPoint> CollectForRole(
+            IEnumerable definitions, IList<string> maps, IList<string> exits, string description, bool? scav)
         {
             var result = new List<ObjectiveMapPreviewPoint>();
             if (definitions == null || maps == null || maps.Count == 0)
@@ -54,14 +58,19 @@ namespace ObjectsPreview.Integrations
                 if (matchedMap == null || !seenMaps.Add(CanonicalMap(matchedMap))) continue;
                 IEnumerable markers = Read(definition, "StaticMarkers") as IEnumerable;
                 if (markers == null) continue;
+                string canonical = CanonicalMap(matchedMap);
+                bool named = exits != null && exits.Count > 0;
                 foreach (object marker in markers)
                 {
                     if (!string.Equals(Read(marker, "Category") as string, "Extract", StringComparison.OrdinalIgnoreCase)) continue;
                     string name = Read(marker, "Text") as string;
                     if (string.IsNullOrWhiteSpace(name) ||
-                        (exits != null && exits.Count > 0 &&
-                            !DynamicMapsBridge.AnyExitMatchesMarkerWithDescription(exits, name, description)) ||
                         !(Read(marker, "Position") is Vector3 position) || !IsFinite(position)) continue;
+                    string pmcId = null;
+                    if (scav.HasValue && !ExtractionAccess.Allows(canonical, position.x, position.y,
+                        scav.Value, name, named, out pmcId)) continue;
+                    if (named && !MatchesId(exits, pmcId) &&
+                        !DynamicMapsBridge.AnyExitMatchesMarkerWithDescription(exits, name, description)) continue;
                     bool duplicate = result.Exists(p =>
                         string.Equals(CanonicalMap(p.MapInternalName), CanonicalMap(matchedMap), StringComparison.OrdinalIgnoreCase) &&
                         (p.MapPosition - position).sqrMagnitude < 0.01f);
@@ -77,6 +86,14 @@ namespace ObjectsPreview.Integrations
                 return mapOrder != 0 ? mapOrder : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
             });
             return result;
+        }
+
+        private static bool MatchesId(IList<string> exits, string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            foreach (string exit in exits)
+                if (string.Equals(exit?.Trim(), id, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         private static string CanonicalMap(string map)

@@ -1,16 +1,16 @@
 # 服务端伴随组件与第三方区域接入
 
-`Volcano-ObjectsPreview.Server.dll` 是 SPT 5.0 / .NET 10 的可选只读组件。它不替代客户端，只提供 `/objects-preview/metadata`，让客户端取得所有服务端 Mod 处理后的最终任务地图、区域 ID 和可用几何。
+`Volcano-QuestPreview.Server.dll` 是 SPT 5.0 / .NET 10 的可选只读组件。它不替代客户端，只提供 `/objects-preview/metadata`，让客户端取得所有服务端 Mod 处理后的最终任务地图、区域 ID 和可用几何。
 
 ## 安装与响应
 
 安装路径：
 
 ```text
-SPT_Runtime/user/mods/Volcano-ObjectsPreview/Volcano-ObjectsPreview.Server.dll
+SPT_Runtime/user/mods/Volcano-QuestPreview/Volcano-QuestPreview.Server.dll
 ```
 
-组件 GUID 为 `com.volcano.objectpreview-server`，名称为 `Volcano-ObjectsPreview`，兼容范围为 `>=5.0.0-0 <5.1.0-0`。WTT 不是强依赖。
+组件 GUID 为 `com.volcano.objectpreview-server`，名称为 `Volcano-QuestPreview`，兼容范围为 `>=5.0.0-0 <5.1.0-0`。WTT 不是强依赖。
 
 当前 schema 1 响应包含：
 
@@ -82,3 +82,7 @@ ZoneMetadataSourceRegistry.Register(new MyQuestZoneSource());
 - 不要返回依据任务描述猜测的坐标。只有明确世界坐标时才提供 geometry。
 - 同一地图和区域 ID 会去重；使用稳定 ID。
 - 服务器无法提供的原版触发器仍可只出现在 `locationZoneIds`，由客户端进入地图后读取 `TriggerWithId` / Collider 并缓存。
+
+## 1.1.0 同步兼容性
+
+客户端每 60 秒检查一次。相同版本且 ETag 匹配时，服务端复用空增量响应，客户端保留已有任务、区域和触发器目录。重启后版本号相同但 ETag 不同时，下发完整快照。旧组件缺少增量接口时仍可使用完整接口。两端 GUID 与 schema 1 保持不变。
