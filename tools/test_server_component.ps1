@@ -45,7 +45,7 @@ try {
     Check ($modMetadataTypes.Count -eq 1) 'server assembly contains exactly one IModMetadata implementation'
     Check ($modMetadataTypes[0].IsPublic) 'SPT can discover the public mod metadata type'
     $modMetadata = [Activator]::CreateInstance($modMetadataTypes[0])
-    Check ($modMetadata.ModGuid -eq 'com.volcano.objectpreview-server' -and $modMetadata.Name -eq 'Volcano-QuestPreview') 'mod metadata has stable identity'
+    Check ($modMetadata.ModGuid -ceq 'com.volcano.questpreview' -and $modMetadata.Name -ceq 'Volcano-QuestPreview') 'IModMetadata.ModGuid matches the Forge registration and client'
     Check ($modMetadata.Version.ToString() -eq '1.1.0') 'mod metadata reports the component version'
     if ($be) {
         Check ($modMetadata.SptVersion.IsSatisfied('5.0.0-BLEEDINGEDGEMODS')) 'metadata accepts the SPT 5.0 BE prerelease'

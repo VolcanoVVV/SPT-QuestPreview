@@ -14,7 +14,7 @@
 | `ServerMod/ObjectsPreview.Server/` | SPT 4.1 与 5.0 BE 的 .NET 10 只读伴随组件 |
 | `tools/` | 条件审计、回归检查、构建与部署 |
 
-客户端程序集名为 `Volcano-QuestPreview`，根命名空间仍为 `ObjectsPreview`，BepInEx GUID 为 `com.volcano.questpreview`。服务端 GUID 为 `com.volcano.objectpreview-server`，路由仍为 `/objects-preview/metadata` 和 `/objects-preview/metadata/delta`。引用旧 GUID 的依赖声明需要更新。
+客户端程序集名为 `Volcano-QuestPreview`，根命名空间仍为 `ObjectsPreview`。客户端 BepInPlugin、服务端 IModMetadata.ModGuid 与 Forge 登记的 GUID 均为 `com.volcano.questpreview`。路由仍为 `/objects-preview/metadata` 和 `/objects-preview/metadata/delta`。引用旧 GUID 的依赖声明需要更新。
 
 ## 条件处理
 

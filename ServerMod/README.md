@@ -20,4 +20,4 @@ SPT_Runtime/user/mods/Volcano-QuestPreview/Volcano-QuestPreview.Server.dll
 pwsh -NoProfile -File tools/build_and_deploy.ps1
 ```
 
-服务端 GUID 改为 `com.volcano.objectpreview-server`。公开命名空间 `ObjectsPreview.Server` 和 schema 1 路由保持稳定。
+服务端与客户端共用 Forge GUID `com.volcano.questpreview`。公开命名空间 `ObjectsPreview.Server` 和 schema 1 路由保持稳定。

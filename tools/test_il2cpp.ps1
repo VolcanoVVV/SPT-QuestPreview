@@ -30,7 +30,8 @@ try {
     $flags = [Reflection.BindingFlags]'Public,NonPublic,Static,Instance'
     $plugin = $client.GetType('ObjectsPreview.ObjectsPreviewPlugin',$true)
     Assert-Contract ($plugin.BaseType.FullName -eq 'BepInEx.Unity.IL2CPP.BasePlugin') 'BasePlugin entry'
-    Assert-Contract ($plugin.GetField('PluginGuid',$flags).GetRawConstantValue() -eq 'com.volcano.questpreview') 'plugin identity'
+    $registration = @($plugin.CustomAttributes | Where-Object { $_.AttributeType.FullName -eq 'BepInEx.BepInPlugin' })
+    Assert-Contract ($registration.Count -eq 1 -and $registration[0].ConstructorArguments[0].Value -ceq 'com.volcano.questpreview') 'BepInPlugin GUID matches the Forge registration and server'
     Assert-Contract ($plugin.GetField('PluginVersion',$flags).GetRawConstantValue() -eq '1.1.0' -and $client.GetName().Version.ToString() -eq '1.1.0.0') 'release identity'
     $view = $eft.GetType('EFT.UI.QuestObjectiveView',$true)
     $show = $view.GetMethod('Show',$flags)

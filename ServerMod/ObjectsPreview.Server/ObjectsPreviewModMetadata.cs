@@ -9,7 +9,7 @@ namespace ObjectsPreview.Server;
 /// </summary>
 public sealed class ObjectsPreviewModMetadata : IModMetadata
 {
-    public string ModGuid { get; init; } = "com.volcano.objectpreview-server";
+    public string ModGuid { get; init; } = "com.volcano.questpreview";
 
     public string Name { get; init; } = "Volcano-QuestPreview";
 

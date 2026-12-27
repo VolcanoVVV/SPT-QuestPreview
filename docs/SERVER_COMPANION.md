@@ -10,7 +10,7 @@
 SPT_Runtime/user/mods/Volcano-QuestPreview/Volcano-QuestPreview.Server.dll
 ```
 
-组件 GUID 为 `com.volcano.objectpreview-server`，名称为 `Volcano-QuestPreview`，兼容范围为 `>=5.0.0-0 <5.1.0-0`。WTT 不是强依赖。
+组件 GUID 为 `com.volcano.questpreview`，名称为 `Volcano-QuestPreview`，兼容范围为 `>=5.0.0-0 <5.1.0-0`。WTT 不是强依赖。
 
 当前 schema 1 响应包含：
 
