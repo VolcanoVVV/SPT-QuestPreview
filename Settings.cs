@@ -27,11 +27,29 @@ namespace ObjectsPreview
         [ChoiceLabel("SummaryMode.Always", "始终显示", "Always")] Always
     }
 
+    internal enum RaidIconMode
+    {
+        [ChoiceLabel("RaidIconMode.WithObjectives", "仅有任务时显示", "Only with objectives")] WithObjectives,
+        [ChoiceLabel("RaidIconMode.Always", "始终显示", "Always")] Always,
+        [ChoiceLabel("RaidIconMode.Off", "关闭", "Off")] Off
+    }
+
+    internal enum AreaLearningMode
+    {
+        [ChoiceLabel("AreaLearningMode.OnDemand", "按需学习", "On demand")] OnDemand,
+        [ChoiceLabel("AreaLearningMode.Automatic", "自动学习", "Automatic")] Automatic,
+        [ChoiceLabel("AreaLearningMode.Off", "关闭", "Off")] Off
+    }
+
     internal static class Settings
     {
         internal static ConfigEntry<bool> ModEnabled;
         internal static ConfigEntry<bool> ShowHiddenObjectives;
         internal static ConfigEntry<bool> EnableDynamicMaps;
+        private static ConfigEntry<AreaLearningMode> AreaLearning;
+        private static ConfigEntry<bool> PerformanceLogging;
+        internal static AreaLearningMode Learning => AreaLearning?.Value ?? AreaLearningMode.OnDemand;
+        internal static bool MeasurePerformance => PerformanceLogging?.Value ?? false;
         private static ConfigEntry<int> GroundFloorOpacity;
         private static ConfigEntry<bool> EnableFocusGlow;
         private static ConfigEntry<bool> InspectUnexamined;
@@ -50,6 +68,12 @@ namespace ObjectsPreview
         private static CycleMode Cycle => AutoPlay?.Value ?? CycleMode.Both;
         internal static bool Rotate => Cycle is CycleMode.Both or CycleMode.Tooltips;
         internal static bool RotateRows => Cycle is CycleMode.Both or CycleMode.Rows;
+        private static ConfigEntry<bool> ItemContextMenuEntry;
+        internal static bool ItemContextMenu => ItemContextMenuEntry?.Value ?? true;
+        private static ConfigEntry<RaidIconMode> RaidObjectivesEntry;
+        internal static RaidIconMode RaidIcons => RaidObjectivesEntry?.Value ?? RaidIconMode.WithObjectives;
+        private static ConfigEntry<bool> SelectedRoleOnlyEntry;
+        internal static bool SelectedRoleOnly => SelectedRoleOnlyEntry?.Value ?? true;
         internal static bool Hints => ShowControls?.Value ?? true;
         internal static bool Overview => IncludeOverview?.Value ?? true;
         internal static bool ExtraConditions => ShowExtensions?.Value ?? true;
@@ -130,6 +154,18 @@ namespace ObjectsPreview
                 "Allow a double-click on an unexamined quest item to show its details. Off by default. Previewing an item does not mark it as examined or grant XP.");
 
             var group2 = ("2. 操作与交互", "2. Interaction");
+            ItemContextMenuEntry = ConfigMenu.Add(config, "ItemContextMenu", group2, "5. 悬停与阅读", "物品右键菜单",
+                "物品右键菜单", "Item context menu", true,
+                "在局外的详细提示中右键单件物品，打开游戏提供的快捷菜单。",
+                "Right-click an item in the expanded tooltip outside raids to open the game menu.");
+            RaidObjectivesEntry = ConfigMenu.AddMode(config, "RaidObjectives", group2, "5. 悬停与阅读", "选图页任务汇总",
+                "选图页任务汇总", "Map selection objectives", RaidIconMode.WithObjectives, RaidIconMode.Off, RaidIconMode.WithObjectives,
+                "默认仅在有匹配的未完成目标时显示图标，也可始终显示或关闭。悬停查看，中键固定，再按中键或 Esc 关闭。",
+                "Show icons only for locations with matching unfinished objectives, always or never. Hover to view, middle-click to pin and middle-click again or press Esc to close.");
+            SelectedRoleOnlyEntry = ConfigMenu.Add(config, "SelectedRoleOnly", group2, "5. 悬停与阅读", "仅显示当前出战身份",
+                "仅显示当前出战身份", "Selected raid role only", true,
+                "选图时仅显示当前身份的目标。关闭后分组列出 PMC 与 Scav 任务。",
+                "Show objectives for the selected role. Turn off to list PMC and Scav objectives separately.");
             HoverDelay = ConfigMenu.Add(config, "HoverDelay", group2, "5. 悬停与阅读", "悬停延迟",
                 "悬停显示延迟（秒）", "Hover delay (s)", 0.2f,
                 "鼠标进入目标后，等待多久才显示提示框（0–1.5 秒，默认 0.2 秒）。设为 0 立即显示，调高可减少划过列表时的弹窗。",
@@ -232,6 +268,11 @@ namespace ObjectsPreview
                 "启用动态地图联动", "Enable Dynamic Maps", true,
                 "需要安装 Dynamic Maps。点击有坐标的目标可打开地图、定位并选择楼层。关闭后仍可查看物品和任务要求。",
                 "Requires Dynamic Maps. Click a mapped objective to open the map, center the target and select its floor. Item previews and quest requirements remain available when disabled.");
+            AreaLearning = ConfigMenu.Add(config, "AreaLearning", group5, "2. 地图联动", "战局区域学习",
+                "战局区域学习", "Learn quest areas in raid", AreaLearningMode.OnDemand,
+                "按需学习只在局内查看缺少边界的目标时采集。自动学习会在每局尝试更新所有已知区域。关闭后仍可使用已有缓存和服务端坐标。",
+                "On demand learns missing boundaries when you preview an objective in raid. Automatic checks all known areas each raid. Off keeps cached and server locations available.",
+                advanced: true);
             EnableFocusGlow = ConfigMenu.Add(config, "EnableFocusGlow", group5, "2. 地图联动", "定位黄光",
                 "定位目标高亮", "Highlight destination", true,
                 "通过动态地图跳转后，用持续呼吸的黄色光圈标出目标、撤离点或区域。关闭光圈仍可定位和查看区域边界。",
@@ -257,6 +298,11 @@ namespace ObjectsPreview
                 "限制缓存的已加载物品图标数量（64–1024，默认 256）。调高可减少重复加载，调低可节省内存。此项不限制任务可显示的物品数量。",
                 "Limit cached item icons (64–1024, default 256). Increase to reduce reloading or decrease to save memory. This does not limit the number of items shown in a quest.",
                 new AcceptableValueRange<int>(64, 1024), advanced: true);
+            PerformanceLogging = ConfigMenu.Add(config, "PerformanceLogging", group6, "4. 调试", "性能统计",
+                "性能统计", "Performance logging", false,
+                "每 10 秒在 BepInEx 日志中记录本模组的更新耗时、任务行和缩略图队列，并单独记录区域学习耗时。排查卡顿后请关闭。",
+                "Log update timings, active rows and the icon queue every 10 seconds, plus area learning times. Turn off after diagnosing stutters.",
+                advanced: true);
             DebugLogging = ConfigMenu.Add(config, "DebugLogging", group6, "4. 调试", "详细日志",
                 "启用详细日志", "Verbose logging", false,
                 "将条件分类、界面挂载和地图定位细节写入 BepInEx 日志。排查异常时开启，复现后建议关闭以减少日志量。",
@@ -283,7 +329,8 @@ namespace ObjectsPreview
             if (entry == ProgressPreviewSize) return Refresh.Progress;
             // The optional adapter search runs when the suggested weapon is created.
             if (entry == AnalyzeBuilds) return Refresh.Gunsmith;
-            if (entry == DebugLogging || entry == DoubleClickSeconds || entry == HoverDelay ||
+            if (entry == PerformanceLogging || entry == AreaLearning ||
+                entry == DebugLogging || entry == DoubleClickSeconds || entry == HoverDelay ||
                 entry == ExpandDelay || entry == ItemRotationSeconds || entry == AutoPlay ||
                 entry == InspectUnexamined) return Refresh.None;
             return Refresh.Tooltip;

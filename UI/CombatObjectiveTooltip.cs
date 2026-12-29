@@ -94,7 +94,9 @@ namespace ObjectsPreview.UI
             private readonly TooltipPageLoadState _weaponModLoad = new TooltipPageLoadState();
             private readonly TooltipPageLoadState _equipmentLoad = new TooltipPageLoadState();
             private int _version;
+            private readonly ItemIconCache.Batch _weaponIconsBatch = new();
             private int _weaponRenderVersion;
+            private readonly ItemIconCache.Batch _equipmentIconsBatch = new();
             private int _equipmentRenderVersion;
             private TMP_FontAsset _font;
             private ObjectivePreviewModel _model;
@@ -127,6 +129,7 @@ namespace ObjectsPreview.UI
             private TMP_Text _weaponModLabel;
             private TMP_Text _weaponModPageText;
             private int _weaponModPage;
+            private readonly ItemIconCache.Batch _weaponModIconsBatch = new();
             private int _weaponModRenderVersion;
             private readonly List<EquipmentPage> _equipmentPages = new List<EquipmentPage>();
             private readonly List<Image> _equipmentCells = new List<Image>();
@@ -170,8 +173,11 @@ namespace ObjectsPreview.UI
                 _weaponPage = 0;
                 _weaponModPage = 0;
                 _equipmentPage = 0;
+                _weaponIconsBatch.Cancel();
                 _weaponRenderVersion = 0;
+                _equipmentIconsBatch.Cancel();
                 _equipmentRenderVersion = 0;
+                _weaponModIconsBatch.Cancel();
                 _weaponModRenderVersion = 0;
                 _rotateAnyPortrait = false;
                 _rotatePortraits = false;
@@ -186,7 +192,13 @@ namespace ObjectsPreview.UI
 
             private void OnEnable() => TooltipRuntimeScheduler.Register(this);
 
-            private void OnDisable() => TooltipRuntimeScheduler.Unregister(this);
+            private void OnDisable()
+            {
+                _weaponIconsBatch.Cancel();
+                _weaponModIconsBatch.Cancel();
+                _equipmentIconsBatch.Cancel();
+                TooltipRuntimeScheduler.Unregister(this);
+            }
 
             private sealed class EquipmentPage
             {
@@ -558,6 +570,7 @@ namespace ObjectsPreview.UI
 
                 IList<string> templateIds = _model.Combat.WeaponTemplateIds;
                 int start = _weaponPage * WeaponSlotCount;
+                _weaponIconsBatch.Cancel();
                 _weaponRenderVersion++;
                 _weaponLoad.Begin(Math.Min(WeaponSlotCount, templateIds.Count - start),
                     Time.unscaledTime, Settings.ItemRotationInterval);
@@ -610,7 +623,7 @@ namespace ObjectsPreview.UI
                 int version,
                 int renderVersion)
             {
-                ItemIconCache.Request(templateId, sprite =>
+                _weaponIconsBatch.Request(templateId, sprite =>
                 {
                     if (this == null || version != _version)
                     {
@@ -885,6 +898,7 @@ namespace ObjectsPreview.UI
                 Color ruleColor = RequirementColor(page.VisualKind);
                 _weaponModLabel.text = page.Label;
                 _weaponModLabel.color = ruleColor;
+                _weaponModIconsBatch.Cancel();
                 _weaponModRenderVersion++;
                 _weaponModLoad.Begin(page.TemplateIds.Count, Time.unscaledTime, Settings.ItemRotationInterval);
 
@@ -906,7 +920,7 @@ namespace ObjectsPreview.UI
                     }
 
                     string templateId = page.TemplateIds[slot];
-                    TooltipItemLink.Bind(_weaponModCells[slot], templateId);
+                    TooltipItemLink.Bind(_weaponModCells[slot], templateId, !page.IsExclusive);
                     fallback.text = SafeEquipmentName(templateId);
                     if (ItemIconCache.TryGet(templateId, out Sprite cached))
                     {
@@ -938,7 +952,7 @@ namespace ObjectsPreview.UI
                 int version,
                 int renderVersion)
             {
-                ItemIconCache.Request(templateId, sprite =>
+                _weaponModIconsBatch.Request(templateId, sprite =>
                 {
                     if (this == null || version != _version ||
                         renderVersion != _weaponModRenderVersion ||
@@ -1429,6 +1443,7 @@ namespace ObjectsPreview.UI
                 UpdateEquipmentLabel(page);
                 Color ruleColor = RequirementColor(page.VisualKind);
 
+                _equipmentIconsBatch.Cancel();
                 _equipmentRenderVersion++;
                 _equipmentLoad.Begin(page.TemplateIds.Count, Time.unscaledTime, Settings.ItemRotationInterval);
                 for (int slot = 0; slot < _equipmentIcons.Count; slot++)
@@ -1449,7 +1464,7 @@ namespace ObjectsPreview.UI
                     }
 
                     string templateId = page.TemplateIds[slot];
-                    TooltipItemLink.Bind(_equipmentCells[slot], templateId);
+                    TooltipItemLink.Bind(_equipmentCells[slot], templateId, !page.IsExclusive);
                     fallback.text = SafeEquipmentName(templateId);
                     if (ItemIconCache.TryGet(templateId, out Sprite cached))
                     {
@@ -1481,7 +1496,7 @@ namespace ObjectsPreview.UI
                 int version,
                 int renderVersion)
             {
-                ItemIconCache.Request(templateId, sprite =>
+                _equipmentIconsBatch.Request(templateId, sprite =>
                 {
                     if (this == null || version != _version ||
                         renderVersion != _equipmentRenderVersion || icon == null || fallback == null)
@@ -1820,6 +1835,7 @@ namespace ObjectsPreview.UI
         private static readonly Color HealthyColor = new Color(0.42f, 0.90f, 0.28f, 0.96f);
         private static readonly Color TargetColor = new Color(0.96f, 0.18f, 0.12f, 1f);
         private static NativeDiagramSnapshot _nativeSnapshot;
+        private static float _nextPanelSearch;
         private static bool _reportedMissingBattleHud;
 
         internal static bool HasKillBodyPartRequirement(ObjectivePreviewModel model)
@@ -1945,8 +1961,12 @@ namespace ObjectsPreview.UI
                 return true;
             }
 
-            CharacterHealthPanel[] panels = Resources.FindObjectsOfTypeAll<CharacterHealthPanel>();
-            for (int i = 0; i < panels.Length; i++)
+            float now = Time.unscaledTime;
+            if (now < _nextPanelSearch) return false;
+            _nextPanelSearch = now + .5f;
+            var panels = Resources.FindObjectsOfTypeAll<CharacterHealthPanel>();
+            int count = panels.Length;
+            for (int i = 0; i < count; i++)
             {
                 CharacterHealthPanel panel = panels[i];
                 RectTransform sourceRoot = panel != null ? panel.GetComponent<RectTransform>() : null;

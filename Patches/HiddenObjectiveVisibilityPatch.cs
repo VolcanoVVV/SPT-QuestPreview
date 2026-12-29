@@ -4,22 +4,31 @@ using EFT.Quests;
 using EFT.UI;
 using HarmonyLib;
 using UnityEngine;
+#if IL2CPP
+using SPTushonka.Reflection.Patching;
+#endif
 
 namespace ObjectsPreview.Patches
 {
-    [HarmonyPatch]
-    internal static class HiddenObjectiveVisibilityPatch
-    {
 #if IL2CPP
+    internal sealed class HiddenObjectiveVisibilityPatch : ModulePatch
+    {
+        internal HiddenObjectiveVisibilityPatch() : base(ObjectsPreviewPlugin.PluginGuid + ".objective.visibility") { }
         private static readonly PropertyInfo ConditionsField =
             AccessTools.Property(typeof(ConditionalObjectivesView<QuestObjectiveView>), "_conditions");
 
-        private static MethodBase TargetMethod()
+        protected override MethodBase GetTargetMethod()
         {
             Type closure = AccessTools.Inner(typeof(QuestObjectivesView), "__c__DisplayClass12_0");
-            return AccessTools.Method(closure, "_StartCreateViewListOperation_b__0", new[] { typeof(Condition) });
+            return closure == null ? null :
+                AccessTools.DeclaredMethod(closure, "_StartCreateViewListOperation_b__0", new[] { typeof(Condition) });
         }
+
+        [PatchPostfix]
 #else
+    [HarmonyPatch]
+    internal static class HiddenObjectiveVisibilityPatch
+    {
         private static readonly FieldInfo ConditionsField =
             AccessTools.Field(typeof(ConditionalObjectivesView<QuestObjectiveView>), "_conditions");
 

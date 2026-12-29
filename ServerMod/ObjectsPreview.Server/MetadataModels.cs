@@ -10,7 +10,7 @@ internal sealed class MetadataEnvelope
     public int SchemaVersion { get; init; } = 1;
 
     [JsonPropertyName("componentVersion")]
-    public string ComponentVersion { get; init; } = "1.1.0";
+    public string ComponentVersion { get; init; } = "1.2.0";
 
     [JsonPropertyName("revision")]
     public int Revision { get; init; }

@@ -15,27 +15,34 @@ namespace ObjectsPreview.UI
         private const float RetryDelaySeconds = 0.4f;
         private static readonly TimeSpan FailureCooldown = TimeSpan.FromSeconds(30);
 
-        internal sealed class IconRequestHandle
+        internal sealed class Batch
         {
-            private readonly long _id;
-            private readonly int _generation;
-            private bool _cancelled;
-            internal IconRequestHandle(long id, int generation) { _id = id; _generation = generation; }
+            private readonly List<IconRequestHandle> _handles = new();
+            internal void Request(string id, Action<Sprite> apply, bool highPriority = true)
+            {
+                var handle = ItemIconCache.Request(id, apply, highPriority, true);
+                if (handle != null) _handles.Add(handle);
+            }
+
             internal void Cancel()
             {
-                if (_cancelled) return;
-                _cancelled = true;
-                CancelSubscription(_id, _generation);
+                foreach (var handle in _handles) handle.Cancel();
+                _handles.Clear();
             }
         }
 
-        private sealed class Subscription
+        internal sealed class IconRequestHandle
         {
-            internal long Id;
             internal int Generation;
+            internal int Priority;
             internal Action<Sprite> Callback;
-            internal bool Cancelled;
+            internal void Cancel() => Callback = null;
         }
+
+        // Internal launcher settings and the legacy GP-34 cannot be rendered standalone.
+        internal static bool CanRender(string id) => !string.IsNullOrEmpty(id) &&
+            id != "639af924d0446708ee62294e" && id != "639c3fbbd0446708ee622ee9" &&
+            id != "5648b62b4bdc2d9d488b4585";
 
         private sealed class RenderRequest
         {
@@ -43,7 +50,7 @@ namespace ObjectsPreview.UI
             internal int Generation;
             internal int Attempt;
             internal Item Instance;
-            internal Subscription InstanceSubscription;
+            internal IconRequestHandle InstanceSubscription;
             internal Task<Sprite> RenderTask;
             internal float RetryAt;
         }
@@ -53,16 +60,15 @@ namespace ObjectsPreview.UI
             new Dictionary<string, Sprite>(StringComparer.Ordinal);
         private static readonly Dictionary<string, DateTime> FailedUntil =
             new Dictionary<string, DateTime>(StringComparer.Ordinal);
-        private static readonly Dictionary<string, List<Subscription>> PendingByTemplate =
-            new Dictionary<string, List<Subscription>>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, List<IconRequestHandle>> PendingByTemplate =
+            new Dictionary<string, List<IconRequestHandle>>(StringComparer.Ordinal);
         private static readonly HashSet<string> InFlight = new HashSet<string>();
-        private static readonly HashSet<string> PriorityTemplates = new HashSet<string>();
         private static readonly LinkedList<RenderRequest> RenderQueue =
             new LinkedList<RenderRequest>();
 
         private static RenderRequest _active;
         private static int _generation;
-        private static long _nextSubscriptionId;
+        internal static bool SuppressPrefetch { get; set; }
 
         internal static int CachedCount => Sprites.Count;
         internal static int PendingCount => RenderQueue.Count + (_active == null ? 0 : 1);
@@ -70,13 +76,13 @@ namespace ObjectsPreview.UI
         internal static void ShutdownCache()
         {
             _generation++;
+            SuppressPrefetch = false;
             _active = null;
             Sprites.Clear();
             CachedKeys.Clear();
             FailedUntil.Clear();
             PendingByTemplate.Clear();
             InFlight.Clear();
-            PriorityTemplates.Clear();
             RenderQueue.Clear();
         }
 
@@ -93,9 +99,9 @@ namespace ObjectsPreview.UI
         internal static IconRequestHandle Request(
             string templateId,
             Action<Sprite> callback,
-            bool highPriority = false)
+            bool highPriority = false, bool tooltip = false)
         {
-            if (string.IsNullOrEmpty(templateId))
+            if (!CanRender(templateId) || (callback == null && (SuppressPrefetch || RenderQueue.Count >= 12)))
             {
                 InvokeCallback(callback, null);
                 return null;
@@ -120,23 +126,15 @@ namespace ObjectsPreview.UI
             IconRequestHandle handle = null;
             if (callback != null)
             {
-                Subscription subscription = new Subscription
+                handle = new IconRequestHandle { Generation = _generation,
+                    Callback = callback, Priority = tooltip ? 2 : highPriority ? 1 : 0 };
+                if (!PendingByTemplate.TryGetValue(templateId, out List<IconRequestHandle> pending))
                 {
-                    Id = ++_nextSubscriptionId,
-                    Generation = _generation,
-                    Callback = callback
-                };
-                handle = new IconRequestHandle(subscription.Id, subscription.Generation);
-                if (!PendingByTemplate.TryGetValue(templateId, out List<Subscription> pending))
-                {
-                    pending = new List<Subscription>();
+                    pending = new List<IconRequestHandle>();
                     PendingByTemplate[templateId] = pending;
                 }
-                pending.Add(subscription);
+                pending.Add(handle);
             }
-
-            if (highPriority)
-                PriorityTemplates.Add(templateId);
 
             if (InFlight.Add(templateId))
             {
@@ -151,30 +149,19 @@ namespace ObjectsPreview.UI
 
         internal static IconRequestHandle RequestInstance(Item item, Action<Sprite> callback)
         {
-            if (item == null)
+            if (item == null || !CanRender(item.TemplateId))
             {
                 InvokeCallback(callback, null);
                 return null;
             }
 
-            Subscription subscription = null;
-            IconRequestHandle handle = null;
-            if (callback != null)
-            {
-                subscription = new Subscription
-                {
-                    Id = ++_nextSubscriptionId,
-                    Generation = _generation,
-                    Callback = callback
-                };
-                handle = new IconRequestHandle(subscription.Id, subscription.Generation);
-            }
-
+            var handle = new IconRequestHandle { Generation = _generation,
+                Callback = callback, Priority = 1 };
             RenderQueue.AddLast(new RenderRequest
             {
                 TemplateId = item.TemplateId,
                 Instance = item,
-                InstanceSubscription = subscription,
+                InstanceSubscription = handle,
                 Generation = _generation
             });
             return handle;
@@ -205,11 +192,19 @@ namespace ObjectsPreview.UI
                 }
 
                 RenderRequest completed = _active;
+                if (sprite == null && Priority(completed) < 0)
+                {
+                    _active = null;
+                    Forget(completed);
+                    return;
+                }
                 if (sprite == null && completed.Attempt + 1 < MaxAttempts)
                 {
                     completed.Attempt++;
                     completed.RenderTask = null;
                     completed.RetryAt = Time.unscaledTime + RetryDelaySeconds;
+                    RenderQueue.AddLast(completed);
+                    _active = null;
                     return;
                 }
 
@@ -254,17 +249,49 @@ namespace ObjectsPreview.UI
             }
         }
 
+        private static int Priority(RenderRequest request)
+        {
+            if (request.InstanceSubscription != null)
+                return request.InstanceSubscription.Callback != null ? 1 : -1;
+            if (!PendingByTemplate.TryGetValue(request.TemplateId, out var listeners))
+                return SuppressPrefetch ? -1 : 0;
+            int priority = -1;
+            foreach (var listener in listeners)
+                if (listener.Callback != null) priority = Math.Max(priority, listener.Priority);
+            return priority;
+        }
+
+        private static void Forget(RenderRequest request)
+        {
+            if (request.InstanceSubscription != null) return;
+            PendingByTemplate.Remove(request.TemplateId);
+            InFlight.Remove(request.TemplateId);
+        }
+
         private static LinkedListNode<RenderRequest> SelectNextRequest()
         {
-            for (LinkedListNode<RenderRequest> node = RenderQueue.First;
-                 node != null;
-                 node = node.Next)
+            LinkedListNode<RenderRequest> best = null;
+            int highest = -1;
+            float now = Time.unscaledTime;
+            for (var node = RenderQueue.First; node != null;)
             {
-                if (node.Value.Instance != null ||
-                    PriorityTemplates.Contains(node.Value.TemplateId))
-                    return node;
+                var request = node.Value;
+                var next = node.Next;
+                int priority = Priority(request);
+                if (priority < 0)
+                {
+                    RenderQueue.Remove(node);
+                    Forget(request);
+                }
+                else if (priority > highest && now >= request.RetryAt)
+                {
+                    best = node;
+                    highest = priority;
+                    if (priority == 2) break;
+                }
+                node = next;
             }
-            return RenderQueue.First;
+            return best;
         }
 
         private static async Task<Sprite> RenderOnce(RenderRequest request)
@@ -297,7 +324,6 @@ namespace ObjectsPreview.UI
         private static void CompleteTemplate(string templateId, Sprite sprite)
         {
             InFlight.Remove(templateId);
-            PriorityTemplates.Remove(templateId);
             if (sprite != null)
             {
                 if (!Sprites.ContainsKey(templateId)) CachedKeys.Enqueue(templateId);
@@ -312,49 +338,21 @@ namespace ObjectsPreview.UI
             else
                 FailedUntil[templateId] = DateTime.UtcNow + FailureCooldown;
 
-            if (!PendingByTemplate.TryGetValue(templateId, out List<Subscription> pending))
+            if (!PendingByTemplate.TryGetValue(templateId, out List<IconRequestHandle> pending))
                 return;
             PendingByTemplate.Remove(templateId);
             for (int i = 0; i < pending.Count; i++)
                 InvokeSubscription(pending[i], sprite);
         }
 
-        private static void CancelSubscription(long id, int generation)
+        private static void InvokeSubscription(IconRequestHandle subscription, Sprite sprite)
         {
-            foreach (List<Subscription> pending in PendingByTemplate.Values)
-            {
-                for (int i = 0; i < pending.Count; i++)
-                {
-                    if (pending[i].Id == id && pending[i].Generation == generation)
-                    {
-                        pending[i].Cancelled = true;
-                        return;
-                    }
-                }
-            }
-            for (LinkedListNode<RenderRequest> node = RenderQueue.First;
-                 node != null;
-                 node = node.Next)
-            {
-                Subscription subscription = node.Value.InstanceSubscription;
-                if (subscription != null && subscription.Id == id &&
-                    subscription.Generation == generation)
-                {
-                    subscription.Cancelled = true;
-                    return;
-                }
-            }
-            if (_active != null && _active.InstanceSubscription != null &&
-                _active.InstanceSubscription.Id == id)
-                _active.InstanceSubscription.Cancelled = true;
-        }
-
-        private static void InvokeSubscription(Subscription subscription, Sprite sprite)
-        {
-            if (subscription == null || subscription.Cancelled ||
+            if (subscription == null || subscription.Callback == null ||
                 subscription.Generation != _generation)
                 return;
-            InvokeCallback(subscription.Callback, sprite);
+            var apply = subscription.Callback;
+            subscription.Cancel();
+            InvokeCallback(apply, sprite);
         }
 
         private static void InvokeCallback(Action<Sprite> callback, Sprite sprite)

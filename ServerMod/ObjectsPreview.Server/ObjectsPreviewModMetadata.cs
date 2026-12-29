@@ -17,7 +17,7 @@ public sealed class ObjectsPreviewModMetadata : IModMetadata
 
     public List<string>? Contributors { get; init; }
 
-    public SemVersion Version { get; init; } = new("1.1.0");
+    public SemVersion Version { get; init; } = new("1.2.0");
 
 #if SPT_5_BE
     public SemVersionRange SptVersion { get; init; } = new(">=5.0.0-0 <5.1.0-0");

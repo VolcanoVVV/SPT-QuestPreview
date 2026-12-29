@@ -9,9 +9,12 @@ namespace ObjectsPreview.UI
         Bullet, Progress, Action, Exit, Notes, Link, Tool, Body
     }
 
-    // Bound values belong to a single open tooltip. No Unity objects are retained here.
+    // Bound values belong to a single open tooltip. Optional native icons are released with the document.
     internal sealed class TooltipPart
     {
+#if IL2CPP
+        internal UnityEngine.Sprite NativeIcon;
+#endif
         internal readonly int Order;
         internal readonly TooltipGlyph Glyph;
         internal readonly string IconId;
@@ -50,6 +53,9 @@ namespace ObjectsPreview.UI
     internal sealed class TooltipContent
     {
         internal readonly string Title;
+        internal bool ListOnly { get; set; }
+        internal HashSet<string> MissingAssemblyParts { get; set; }
+        internal string SingleItemId { get; set; }
         internal readonly List<TooltipPart> Parts = new();
         internal bool FoundInRaid => Parts.Exists(p => p.Glyph == TooltipGlyph.Fir);
         internal readonly List<TooltipGroup> Groups = new();
@@ -83,6 +89,13 @@ namespace ObjectsPreview.UI
                 Insert(new TooltipPart(order, glyph, value, compact, iconId));
             return this;
         }
+
+#if IL2CPP
+        internal void AddObjective(int order, string title, UnityEngine.Sprite icon)
+        {
+            Insert(new TooltipPart(order, TooltipGlyph.Progress, title, false, null) { NativeIcon = icon });
+        }
+#endif
 
         internal TooltipContent Bind(int order, TooltipGlyph glyph, Func<string> read,
             Func<int> revision = null, bool compact = false)

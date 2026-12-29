@@ -10,6 +10,11 @@ namespace ObjectsPreview.UI
         internal const int IconSize = 24;
         internal const int HitSize = 28;
 
+        // The dot straddles the root's left edge. Some skins draw the selected
+        // background even farther left. Reserve both, including when inactive.
+        internal static float LocationRightEdge(float nativeLeft) =>
+            System.Math.Min(-IconSize * .5f, nativeLeft) - 6f;
+
         // Sibling buttons stay centered within the row, to the left of the item.
         internal static Vector2 SideButtonCenter(Vector2 hostPosition, Vector2 hostSize,
             Vector2 hostPivot, float buttonSize, int column)

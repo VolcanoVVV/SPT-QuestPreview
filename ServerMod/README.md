@@ -1,6 +1,6 @@
 # Volcano-QuestPreview.Server
 
-Volcano-QuestPreview 1.1.0 的 SPT 5.0 / .NET 10 只读伴随组件。
+Volcano-QuestPreview 1.2.0 的 SPT 5.0 / .NET 10 只读伴随组件。
 
 安装文件：
 

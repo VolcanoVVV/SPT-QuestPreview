@@ -49,8 +49,8 @@ function NewInternal([string]$name) { return [Activator]::CreateInstance((GetInt
 function Strings([string[]]$values) { return ,[Collections.Generic.List[string]]::new($values) }
 
 try {
-    Check ($assembly.GetName().Name -eq 'Volcano-QuestPreview') 'client assembly uses the public 1.1 filename'
-    Check ($assembly.GetName().Version.ToString() -eq '1.1.0.0') 'client assembly reports version 1.1.0'
+    Check ($assembly.GetName().Name -eq 'Volcano-QuestPreview') 'client assembly uses the public filename'
+    Check ($assembly.GetName().Version.ToString() -eq '1.2.0.0') 'client assembly reports version 1.2.0'
     $clientProjectSource = Get-Content -Raw (Join-Path $project 'ObjectsPreview.csproj')
     Check ($clientProjectSource.Contains('BepInEx\plugins\Volcano-QuestPreview') -and
         $clientProjectSource.Contains('<AssemblyName>Volcano-QuestPreview</AssemblyName>')) 'client build and deployment names are synchronized'

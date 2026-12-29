@@ -25,6 +25,15 @@ namespace ObjectsPreview.UI
         internal static float Width(float available, float minimum) =>
             Math.Max(minimum, Math.Min(820f, Math.Min(available, 520f + available * 0.12f)));
 
+        // A text-only list needs no space for the image column. Keep long lines
+        // within the normal tooltip limit, then let the body wrap and scroll.
+        internal static float ListWidth(float available, float title, float rows, float padding)
+        {
+            float limit = Math.Min(available, Width(available, 0f));
+            float preferred = Math.Max(title, rows) + padding * 2f;
+            return Math.Min(limit, Math.Max(240f, (float)Math.Ceiling(preferred)));
+        }
+
         internal static float Height(float requested, float available, float minimum) =>
             Math.Max(minimum, Math.Min(available, requested));
 

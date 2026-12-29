@@ -67,7 +67,7 @@ namespace ObjectsPreview.UI
             }
 
             string titleText = content.Title;
-            Sprite previewSprite = ResolvePreviewSprite(anchor);
+            Sprite previewSprite = content.ListOnly ? null : ResolvePreviewSprite(anchor);
             var visualPages = new List<ObjectiveTooltipVisualPage>();
             if (suppliedVisualPages != null)
             {
@@ -109,20 +109,22 @@ namespace ObjectsPreview.UI
             float width = TooltipLayout.Width(available.x, hasVisual ? 496f : 340f);
             if (wide) width = Mathf.Min(available.x, mode == MapPresentation.Overview ? 900f : 800f);
             float mapHeight = wide ? Mathf.Clamp(available.y * 0.4f, 190f, 332f) : 0f;
-            float bodyWidth = width - contentLeft - HorizontalPadding;
             _current = TooltipFrame.Create("ObjectsPreview.UnifiedTooltip", canvas);
             var panel = (RectTransform)_current.transform;
             TMP_FontAsset font = styleSource != null ? styleSource.font : null;
             Image itemPreview = null;
             TMP_Text visualCounter = null;
-            TMP_Text title = null;
+            TMP_Text title = content.ListOnly ? CreateTitle(panel, font, contentLeft, titleText) : null;
             var strips = new TooltipStrips();
             strips.Register(itemCarousel, ThumbnailStripHeight,
                 offset => CreateThumbnailStrip(panel, font, visualPages, contentLeft, itemPreview, title, visualCounter, offset, null));
             strips.Register(content.Groups.Count > 0, ThumbnailStripHeight,
                 offset => CreateThumbnailStrip(panel, font, null, contentLeft, null, null, null, offset, content.Groups));
             float thumbnailHeight = strips.Height;
-            var body = TooltipBody.Create(panel, content, font, bodyWidth);
+            var body = content.ListOnly
+                ? TooltipBody.CreateList(panel, content, font, available.x,
+                    title.GetPreferredValues(titleText).x + 4f, HorizontalPadding, out width)
+                : TooltipBody.Create(panel, content, font, width - contentLeft - HorizontalPadding);
             float contentHeight = body.Height;
             float top = HeaderHeight + 10f + (wide ? mapHeight + 10f : 0f);
             float bottom = BottomPadding + thumbnailHeight;
@@ -176,6 +178,8 @@ namespace ObjectsPreview.UI
                         : previewSprite;
                     preview.enabled = preview.sprite != null;
                     if (itemCarousel) itemPreview = preview;
+                    else if (page == null && content.SingleItemId != null && ObjectiveCellInput.Expanded)
+                        TooltipItemLink.Bind(preview, content.SingleItemId);
                     preview.color = Color.white;
                     preview.preserveAspect = true;
                     preview.gameObject.SetActive(i == 0);
@@ -212,29 +216,7 @@ namespace ObjectsPreview.UI
                 }
             }
 
-            RectTransform titleViewport = CreateRect("TitleViewport", panel);
-            titleViewport.gameObject.AddComponent<RectMask2D>();
-            titleViewport.anchorMin = new Vector2(0f, 1f);
-            titleViewport.anchorMax = new Vector2(1f, 1f);
-            titleViewport.pivot = new Vector2(0.5f, 1f);
-            titleViewport.offsetMin = new Vector2(contentLeft, -HeaderHeight);
-            titleViewport.offsetMax = new Vector2(-HorizontalPadding, 0f);
-
-            title = CreateText(
-                "Title",
-                titleViewport,
-                font,
-                TextAlignmentOptions.MidlineLeft,
-                24f,
-                new Color(0.86f, 0.82f, 0.67f));
-            title.rectTransform.anchorMin = new Vector2(0f, 0f);
-            title.rectTransform.anchorMax = new Vector2(0f, 1f);
-            title.rectTransform.pivot = new Vector2(0f, 0.5f);
-            title.rectTransform.sizeDelta = new Vector2(0f, 0f);
-            title.enableWordWrapping = false;
-            title.overflowMode = TextOverflowModes.Overflow;
-            title.text = titleText;
-            ScrollingTitle.Attach(title, titleViewport);
+            title ??= CreateTitle(panel, font, contentLeft, titleText);
             if (visualObjects.Count > 1)
             {
                 (_current.GetComponent<ObjectiveTooltipVisualRotator>() ??
@@ -253,6 +235,29 @@ namespace ObjectsPreview.UI
             divider.rectTransform.pivot = new Vector2(0.5f, 1f);
             divider.rectTransform.offsetMin = new Vector2(contentLeft, -HeaderHeight - 1f);
             divider.rectTransform.offsetMax = new Vector2(-HorizontalPadding, -HeaderHeight + 1f);
+        }
+
+        private static TMP_Text CreateTitle(RectTransform panel, TMP_FontAsset font, float contentLeft, string titleText)
+        {
+            RectTransform titleViewport = CreateRect("TitleViewport", panel);
+            titleViewport.gameObject.AddComponent<RectMask2D>();
+            titleViewport.anchorMin = new Vector2(0f, 1f);
+            titleViewport.anchorMax = new Vector2(1f, 1f);
+            titleViewport.pivot = new Vector2(0.5f, 1f);
+            titleViewport.offsetMin = new Vector2(contentLeft, -HeaderHeight);
+            titleViewport.offsetMax = new Vector2(-HorizontalPadding, 0f);
+
+            var title = CreateText("Title", titleViewport, font, TextAlignmentOptions.MidlineLeft,
+                24f, new Color(0.86f, 0.82f, 0.67f));
+            title.rectTransform.anchorMin = Vector2.zero;
+            title.rectTransform.anchorMax = new Vector2(0f, 1f);
+            title.rectTransform.pivot = new Vector2(0f, 0.5f);
+            title.rectTransform.sizeDelta = Vector2.zero;
+            title.enableWordWrapping = false;
+            title.overflowMode = TextOverflowModes.Overflow;
+            title.text = titleText;
+            ScrollingTitle.Attach(title, titleViewport);
+            return title;
         }
 
         private static void CreateThumbnailStrip(

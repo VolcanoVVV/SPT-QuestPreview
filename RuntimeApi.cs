@@ -34,6 +34,33 @@ namespace ObjectsPreview
         }
 
 #if IL2CPP
+        // The hideout keeps a GameWorld and MainPlayer alive behind the menus.
+        internal static bool IsRaidWorld(bool hasPlayer, bool hideoutWorld, string locationId) =>
+            hasPlayer && !hideoutWorld &&
+            !string.Equals(locationId, "hideout", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(locationId, "599319c986f7740dca3070a6", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool InRaid
+        {
+            get
+            {
+                try
+                {
+                    var world = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated
+                        ? Comfort.Common.Singleton<EFT.GameWorld>.Instance : null;
+                    if (world == null) return false;
+                    var player = world.MainPlayer;
+                    return IsRaidWorld(player != null, world is HideoutGameWorld ||
+                        player is EFT.HideoutPlayer, world.LocationId);
+                }
+                catch (Exception ex)
+                {
+                    ObjectsPreviewPlugin.WarnOnce("raid state", ex);
+                    return true;
+                }
+            }
+        }
+
         internal static string[][] Groups(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<
             Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStringArray> groups)
         {

@@ -2,9 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using BepInEx;
-using Comfort.Common;
-using EFT;
-using EFT.Interactive;
 #if !IL2CPP
 using Newtonsoft.Json;
 #endif
@@ -36,7 +33,7 @@ namespace ObjectsPreview.Integrations
         internal readonly List<ObjectiveAreaShape> Shapes = new List<ObjectiveAreaShape>();
     }
 
-    internal static class AreaGeometryProvider
+    internal static partial class AreaGeometryProvider
     {
         private const string CacheDirectoryName = "ObjectsPreview";
         private const string CacheFileName = "area_geometry.learned.json";
@@ -57,14 +54,10 @@ namespace ObjectsPreview.Integrations
         private static bool _loaded;
         private static bool _knownZonesLoaded;
         private static int _serverRevision = -1;
-        private static GameWorld _pendingCaptureWorld;
-        private static bool _currentWorldCaptured;
-        private static float _captureAt;
 
         internal static void Shutdown()
         {
-            _pendingCaptureWorld = null;
-            _currentWorldCaptured = false;
+            ResetRaid();
             _loaded = _knownZonesLoaded = false;
             _serverRevision = -1;
             Records.Clear();
@@ -79,7 +72,7 @@ namespace ObjectsPreview.Integrations
             foreach (string id in zoneIds)
                 if (!string.IsNullOrWhiteSpace(id)) added |= KnownZoneIds.Add(id);
             // Metadata can arrive after the initial raid scan. Capture new IDs once.
-            if (added) _currentWorldCaptured = false;
+            if (added && _raid?.Mode == AreaLearningMode.Automatic) _raid.CatalogChanged = true;
         }
 
         internal static void AddKnownMaps(IList<string> zoneIds, List<string> output)
@@ -93,53 +86,6 @@ namespace ObjectsPreview.Integrations
                     requested.Contains(record.ZoneId) && !string.IsNullOrEmpty(record.MapInternalName) &&
                     !output.Exists(map => string.Equals(map, record.MapInternalName, StringComparison.OrdinalIgnoreCase)))
                     output.Add(record.MapInternalName);
-        }
-
-        internal static void Tick()
-        {
-            if (!DynamicMapsBridge.IsAvailable || !DynamicMapsBridge.IsInRaid)
-            {
-                _pendingCaptureWorld = null;
-                _currentWorldCaptured = false;
-                return;
-            }
-
-            GameWorld world;
-            try
-            {
-                world = Singleton<GameWorld>.Instance;
-            }
-            catch
-            {
-                return;
-            }
-
-            if (world == null) return;
-            if (world != _pendingCaptureWorld)
-            {
-                _pendingCaptureWorld = world;
-                _currentWorldCaptured = false;
-                _captureAt = Time.unscaledTime + 8f;
-            }
-
-            if (_currentWorldCaptured || Time.unscaledTime < _captureAt)
-            {
-                return;
-            }
-
-            _currentWorldCaptured = true;
-            EnsureKnownZonesLoaded();
-            if (KnownZoneIds.Count > 0)
-            {
-                try
-                {
-                    CaptureLiveGeometry(new List<string>(KnownZoneIds));
-                }
-                catch (Exception ex)
-                {
-                    ObjectsPreviewPlugin.LogWarning("Unable to scan objective areas in the current raid: " + ex.Message);
-                }
-            }
         }
 
         internal static bool TryResolveCombat(Models.CombatObjectivePreview combat, IList<string> maps,
@@ -361,90 +307,6 @@ namespace ObjectsPreview.Integrations
             return preview;
         }
 
-        private static void CaptureLiveGeometry(IList<string> requestedZoneIds)
-        {
-            EnsureLoaded();
-            string mapInternalName = GetCurrentRaidMapInternalName();
-            if (string.IsNullOrEmpty(mapInternalName))
-            {
-                return;
-            }
-
-            var requested = new HashSet<string>(requestedZoneIds, StringComparer.OrdinalIgnoreCase);
-            TriggerWithId[] triggers = Resources.FindObjectsOfTypeAll<TriggerWithId>();
-            var captured = new Dictionary<string, AreaRecord>(StringComparer.OrdinalIgnoreCase);
-            var seenColliders = new HashSet<(string, int)>();
-            bool changed = false;
-            for (int i = 0; i < triggers.Length; i++)
-            {
-                TriggerWithId trigger = triggers[i];
-                if (trigger == null || string.IsNullOrEmpty(trigger.Id) || !requested.Contains(trigger.Id) ||
-                    trigger.gameObject == null || !trigger.gameObject.scene.IsValid())
-                {
-                    continue;
-                }
-
-                if (!captured.TryGetValue(trigger.Id, out AreaRecord record))
-                {
-                    record = new AreaRecord
-                    {
-                        ZoneId = trigger.Id,
-                        MapInternalName = mapInternalName,
-                        CapturedUtc = DateTime.UtcNow.ToString("o"),
-                        Exact = true
-                    };
-                    captured[trigger.Id] = record;
-                }
-
-                Collider[] colliders = trigger.GetComponentsInChildren<Collider>(true);
-                for (int j = 0; j < colliders.Length; j++)
-                {
-                    Collider collider = colliders[j];
-                    if (collider == null || !seenColliders.Add((trigger.Id, collider.GetInstanceID())))
-                    {
-                        continue;
-                    }
-
-                    ShapeRecord shape = BuildShape(collider, out bool exact);
-                    if (shape != null && shape.Points.Count >= 3)
-                    {
-                        record.Shapes.Add(shape);
-                        record.Exact &= exact;
-                        record.CenterY += collider.bounds.center.y;
-                        record.CenterSampleCount++;
-                    }
-                }
-            }
-
-            foreach (AreaRecord record in captured.Values)
-            {
-                if (record.Shapes.Count == 0)
-                {
-                    continue;
-                }
-                record.CenterY = record.CenterSampleCount > 0
-                    ? record.CenterY / record.CenterSampleCount
-                    : 0f;
-                string key = MakeKey(mapInternalName, record.ZoneId);
-                if (!Records.TryGetValue(key, out AreaRecord existing) || !GeometryEquals(existing, record))
-                {
-                    Records[key] = record;
-                    changed = true;
-                    ObjectsPreviewPlugin.LogDebug(string.Format(
-                        "Learned {0} area shape(s) for zone {1} on {2}; exact={3}.",
-                        record.Shapes.Count,
-                        record.ZoneId,
-                        record.MapInternalName,
-                        record.Exact));
-                }
-            }
-
-            if (changed)
-            {
-                Save();
-            }
-        }
-
         private static ShapeRecord BuildShape(Collider collider, out bool exact)
         {
             var candidates = new List<Vector2>();
@@ -457,16 +319,18 @@ namespace ObjectsPreview.Integrations
             if (box != null)
             {
                 Vector3 half = box.size * 0.5f;
+                Vector3 center = box.center;
+                Transform transform = box.transform;
                 for (int x = -1; x <= 1; x += 2)
                 {
                     for (int y = -1; y <= 1; y += 2)
                     {
                         for (int z = -1; z <= 1; z += 2)
                         {
-                            Vector3 local = box.center + Vector3.Scale(
+                            Vector3 local = center + Vector3.Scale(
                                 half,
                                 new Vector3(x, y, z));
-                            Vector3 world = box.transform.TransformPoint(local);
+                            Vector3 world = transform.TransformPoint(local);
                             candidates.Add(new Vector2(world.x, world.z));
                         }
                     }
@@ -589,23 +453,6 @@ namespace ObjectsPreview.Integrations
             return false;
         }
 
-        private static string GetCurrentRaidMapInternalName()
-        {
-            try
-            {
-                if (!Singleton<GameWorld>.Instantiated || Singleton<GameWorld>.Instance == null)
-                {
-                    return null;
-                }
-                Player player = Singleton<GameWorld>.Instance.MainPlayer;
-                return player != null ? player.Location : null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
         private static void EnsureLoaded()
         {
             if (_loaded)
@@ -629,7 +476,9 @@ namespace ObjectsPreview.Integrations
                 {
                     AreaRecord record = cache.Areas[i];
                     if (record != null && !string.IsNullOrEmpty(record.ZoneId) &&
-                        !string.IsNullOrEmpty(record.MapInternalName) && record.Shapes.Count > 0)
+                        !string.IsNullOrEmpty(record.MapInternalName) && record.Shapes != null &&
+                        record.Shapes.Exists(shape => shape?.Points != null && shape.Points.Count >= 3 &&
+                            !shape.Points.Exists(point => point == null)))
                     {
                         Records[MakeKey(record.MapInternalName, record.ZoneId)] = record;
                     }
@@ -776,21 +625,6 @@ namespace ObjectsPreview.Integrations
             catch (Exception ex)
             {
                 ObjectsPreviewPlugin.LogWarning("Unable to load combat area zone catalog: " + ex.Message);
-            }
-        }
-
-        private static void Save()
-        {
-            try
-            {
-                string path = GetCachePath();
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                var cache = new AreaCacheFile { Version = 1, Areas = new List<AreaRecord>(Records.Values) };
-                File.WriteAllText(path, PreviewJson.Write(cache));
-            }
-            catch (Exception ex)
-            {
-                ObjectsPreviewPlugin.LogWarning("Unable to save learned area geometry: " + ex.Message);
             }
         }
 

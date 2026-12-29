@@ -232,6 +232,7 @@ namespace ObjectsPreview.UI
                     Row._questController.InventoryController != null
                     ? Row._questController.InventoryController.Inventory
                     : null;
+                AreaGeometryProvider.RequestPreview(Row._model.Combat?.ZoneIds, Row._model.MapInternalNames);
                 CombatObjectiveTooltip.Show(
                     Row._model,
                     Row._description,

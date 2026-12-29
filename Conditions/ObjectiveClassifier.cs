@@ -49,6 +49,10 @@ namespace ObjectsPreview.Conditions
             ServerMetadataProvider.AddQuestMaps(model.QuestId, model.MapInternalNames);
             var conditionMaps = new List<string>();
             graph.AddMapInternalNames(conditionMaps);
+#if IL2CPP
+            if (conditionMaps.Count == 0)
+                Addons.QuestPreviewApi.Resolve(model.QuestId, model.ConditionId, conditionMaps);
+#endif
             if (conditionMaps.Count > 0)
             {
                 // A nested Location condition is the exact objective restriction.
@@ -66,7 +70,7 @@ namespace ObjectsPreview.Conditions
                 // Location conditions describe the departure map. The quest location
                 // and the destination mentioned in prose must not widen this scope.
                 model.MapInternalNames.Clear();
-                    graph.AddMapInternalNames(model.MapInternalNames);
+                model.MapInternalNames.AddRange(conditionMaps);
                 if (model.MapInternalNames.Count == 0)
                 {
                     if (TryGetTransitRouteMaps(model.Description, out List<string> source, out _))

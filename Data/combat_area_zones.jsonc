@@ -1,6 +1,6 @@
 {
   // SPT 5.0 InZone 区域，同时保留旧任务和活动使用的区域 ID。
-  // 进入地图后客户端会在已加载的 TriggerWithId 中匹配这些 ID；无需接受任务。
+  // F12 选择「自动学习」后会在局内匹配这些 ID，无需接受任务。默认按需学习只处理预览的目标。
   "source": "SPT 5.0 quests.json",
   "zoneIds": [
     "eger_barracks_area_1",

@@ -13,14 +13,13 @@ namespace ObjectsPreview.UI
         private readonly RectTransform _root;
         private readonly TooltipPointerFollower _owner;
         private readonly List<Row> _rows = new();
-        private readonly float _width;
+        private float _width;
         private float _nextRead;
         private RectTransform _viewport;
         internal float Height { get; private set; }
 
-        private TooltipBody(RectTransform panel, float width)
+        private TooltipBody(RectTransform panel)
         {
-            _width = width;
             _owner = panel.GetComponent<TooltipPointerFollower>();
             _root = RuntimeApi.Create("Requirements", typeof(RectTransform)).GetComponent<RectTransform>();
             _root.SetParent(panel, false);
@@ -30,15 +29,43 @@ namespace ObjectsPreview.UI
         internal static TooltipBody Create(RectTransform panel, TooltipContent doc, TMP_FontAsset font,
             float width, Sprite progressIcon = null)
         {
-            var body = new TooltipBody(panel, width);
+            var body = BindRows(panel, doc, font, progressIcon);
+            body.Arrange(width);
+            return body;
+        }
+
+        internal static TooltipBody CreateList(RectTransform panel, TooltipContent doc, TMP_FontAsset font,
+            float available, float titleWidth, float padding, out float panelWidth)
+        {
+            var body = BindRows(panel, doc, font, null);
+            float widest = 0;
+            float widthLimit = TooltipLayout.Width(available, 0f) - padding * 2f;
+            foreach (var row in body._rows)
+            {
+                if (Math.Max(widest, titleWidth) >= widthLimit) break;
+                if (row.Visible) widest = Math.Max(widest, row.NaturalWidth());
+            }
+            panelWidth = TooltipLayout.ListWidth(available, titleWidth, widest, padding);
+            body.Arrange(Math.Max(1f, panelWidth - padding * 2f));
+            return body;
+        }
+
+        private static TooltipBody BindRows(RectTransform panel, TooltipContent doc, TMP_FontAsset font, Sprite progressIcon)
+        {
+            var body = new TooltipBody(panel);
             foreach (var part in doc.Parts)
             {
                 var row = Row.Rent(part.Glyph);
                 body._rows.Add(row);
                 row.Bind(body._root, part, font, progressIcon);
             }
-            body.Height = TooltipFlow.Arrange(body._rows, width);
             return body;
+        }
+
+        private void Arrange(float width)
+        {
+            _width = width;
+            Height = TooltipFlow.Arrange(_rows, width);
         }
 
         internal void Mount(RectTransform parent, float left, float right, float top, float bottom)
@@ -158,6 +185,9 @@ namespace ObjectsPreview.UI
                         HealthEffectIconResolver.TryGetSprite(part.IconId, out sprite);
                     else if (_glyph == TooltipGlyph.Buff && part.IconId != null)
                         HealthEffectIconResolver.TryGetBuffSprite(part.IconId, out sprite);
+#if IL2CPP
+                    if (part.NativeIcon != null) sprite = part.NativeIcon;
+#endif
                     _native.sprite = sprite;
                     _native.enabled = sprite != null;
                     _symbol.SetActive(sprite == null);
@@ -169,9 +199,11 @@ namespace ObjectsPreview.UI
             {
                 _rect.gameObject.SetActive(Visible);
                 _label.text = _part.Text;
-                _natural = Compact ? _label.GetPreferredValues(_part.Text, 10000f, 10000f).x + Inset + 10 : float.MaxValue;
+                _natural = Compact ? NaturalWidth() : float.MaxValue;
                 _measuredWidth = -1f;
             }
+
+            internal float NaturalWidth() => _label.GetPreferredValues(_part.Text, 10000f, 10000f).x + Inset + 10f;
 
             internal bool Refresh()
             {

@@ -142,6 +142,49 @@ internal static class Program
         bool emptyCompleted = false;
         ItemIconCache.Request(null, sprite => emptyCompleted = sprite == null);
         Check(emptyCompleted, "invalid template releases waiting page slot");
+        var batch = new ItemIconCache.Batch();
+        int stale = 0, shared = 0, foreground = 0;
+        batch.Request("stale", _ => stale++);
+        batch.Request("shared", _ => stale++);
+        ItemIconCache.Request("shared", _ => shared++, true);
+        ItemIconCache.RequestInstance(new Item { TemplateId = "cancelled-build" }, _ => stale++).Cancel();
+        batch.Cancel();
+        batch.Request("expanded", _ => foreground++);
+        Check(Next().TemplateId == "expanded", "current tooltip wins over row and cancelled requests");
+        Finish(new Sprite());
+        Check(Next().TemplateId == "shared", "cancelling one subscriber preserves shared row");
+        Finish(new Sprite());
+        Context.Until(() => shared == 1);
+        Check(foreground == 1 && stale == 0 && ItemIconCache.PendingCount == 0, "stale work removed");
+        ItemIconCache.Request("queued-prefetch", null);
+        ItemIconCache.Request("promoted", null);
+        ItemIconCache.SuppressPrefetch = true;
+        ItemIconCache.Request("new-prefetch", null);
+        Check(ItemIconCache.PendingCount == 2, "raid suppresses new speculative work");
+        ItemIconCache.Request("promoted", _ => shared++, true);
+        Check(Next().TemplateId == "promoted", "already queued icon can still become visible in raid");
+        Finish(new Sprite());
+        Context.Until(() => shared == 2);
+        Check(ItemIconCache.PendingCount == 0, "raid discards work with no listeners");
+        var vanished = ItemIconCache.Request("vanished", _ => stale++, true);
+        Check(Next().TemplateId == "vanished", "visible row still renders in raid");
+        vanished.Cancel();
+        Finish(null);
+        Context.Until(() => ItemIconCache.PendingCount == 0);
+        Check(!failed.ContainsKey("vanished") && stale == 0, "cancelled icon has no retry or cooldown");
+        ItemIconCache.SuppressPrefetch = false;
+        ItemIconCache.Request("queued-prefetch", null);
+        Check(Next().TemplateId == "queued-prefetch", "leaving raid resumes prefetch");
+        Finish(new Sprite());
+        Context.Until(() => ItemIconCache.PendingCount == 0);
+        int skipped = 0;
+        foreach (string id in new[] {"639af924d0446708ee62294e", "639c3fbbd0446708ee622ee9", "5648b62b4bdc2d9d488b4585"})
+        {
+            ItemIconCache.Request(id, s => { if (s == null) skipped++; });
+            ItemIconCache.RequestInstance(new Item { TemplateId = id }, s => { if (s == null) skipped++; });
+        }
+        Check(skipped == 6 && ItemIconCache.PendingCount == 0, "no standalone internal launcher prefabs");
+        Check(ItemIconCache.CanRender("5e81ebcd8e146c7080625e15"), "real FN40GL is still rendered");
         for (int i = 0; i < 260; i++)
         {
             bool done = false;

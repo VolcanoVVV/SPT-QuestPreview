@@ -1,6 +1,6 @@
 # Volcano-QuestPreview 自定义内容教程
 
-本教程适用于 SPT 5.0 客户端 1.1.0。翻译插件界面请使用插件目录的 `languages/en.template.json`，不要改动任务条件或配置键。安装后的数据目录为：
+本教程适用于 SPT 5.0 客户端 1.2.0。翻译插件界面请使用插件目录的 `languages/en.template.json`，不要改动任务条件或配置键。安装后的数据目录为：
 
 ```text
 BepInEx/plugins/Volcano-QuestPreview/data/
@@ -191,7 +191,9 @@ BepInEx/plugins/Volcano-QuestPreview/data/
 }
 ```
 
-进入地图、主玩家生成约 8 秒后，客户端在当前场景的 `TriggerWithId` 中查找这些 ID，读取 Collider 边界并保存到：
+安装并启用 Dynamic Maps 联动后，F12 的高级设置中可选择「战局区域学习」。默认按需学习，只有在局内查看当前地图缺少边界的目标时才采集。若要在没接任务时预先采集这个目录，请选择「自动学习」。选择「关闭」仍可使用已有缓存。
+
+客户端识别到本局玩家和地图约 8 秒后才允许查找 `TriggerWithId`。它会分帧读取 Collider 边界，采集结束后在后台保存到
 
 ```text
 BepInEx/config/ObjectsPreview/area_geometry.learned.json
@@ -209,5 +211,5 @@ BepInEx/config/ObjectsPreview/area_geometry.learned.json
 - 角色仍显示文字：检查 `role/target` 大小写、PNG 文件名和 `data/portraits/` 路径，然后重启。
 - 推荐没有齿轮：确认目标类型确实是 WeaponAssembly，`requiredParts` 非空，ID 属于当前游戏数据库。
 - 坐标打开了错误地图：检查 `m` 是否为支持别名，坐标是否为 EFT 世界坐标。
-- 区域一直没有学习：确认 zone ID 与场景 `TriggerWithId.Id` 完全一致，并在主玩家生成后等待至少 8 秒。
+- 区域一直没有学习时，检查 zone ID 与场景 `TriggerWithId.Id` 是否一致。按需模式要在局内预览目标，稍后再次悬停。若要更新已有边界，选择「自动学习」再进入对应地图。
 - 修改后无变化：除 `objective_guides.jsonc` 外，其他目录在首次使用后缓存，需要完整重启客户端。

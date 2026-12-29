@@ -62,6 +62,7 @@ try {
     }
     Run-Checked 'dotnet' @('run','--project','tools/IconCacheRegression','-c',$Configuration)
     if ($be) {
+        Run-Checked 'dotnet' @('run','--project','tools/RaidRegression','-c',$Configuration)
         Run-Checked 'dotnet' @('run','--project','tools/TooltipRegression','-c',$Configuration,'--',
             (Join-Path $game 'SPT_Runtime/SPT_Data/database/templates/quests.json'))
     }

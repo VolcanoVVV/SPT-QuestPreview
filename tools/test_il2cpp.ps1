@@ -32,7 +32,7 @@ try {
     Assert-Contract ($plugin.BaseType.FullName -eq 'BepInEx.Unity.IL2CPP.BasePlugin') 'BasePlugin entry'
     $registration = @($plugin.CustomAttributes | Where-Object { $_.AttributeType.FullName -eq 'BepInEx.BepInPlugin' })
     Assert-Contract ($registration.Count -eq 1 -and $registration[0].ConstructorArguments[0].Value -ceq 'com.volcano.questpreview') 'BepInPlugin GUID matches the Forge registration and server'
-    Assert-Contract ($plugin.GetField('PluginVersion',$flags).GetRawConstantValue() -eq '1.1.0' -and $client.GetName().Version.ToString() -eq '1.1.0.0') 'release identity'
+    Assert-Contract ($plugin.GetField('PluginVersion',$flags).GetRawConstantValue() -eq '1.2.0' -and $client.GetName().Version.ToString() -eq '1.2.0.0') 'release identity'
     $view = $eft.GetType('EFT.UI.QuestObjectiveView',$true)
     $show = $view.GetMethod('Show',$flags)
     $patch = $client.GetType('ObjectsPreview.Patches.QuestObjectiveViewShowPatch',$true).GetMethod('Postfix',$flags)
@@ -50,7 +50,38 @@ try {
     }
     Assert-Contract ($story.GetMethod('UpdateVisibility',$flags).GetParameters().Count -eq 0) 'chapter visibility hook'
     $hidden = $client.GetType('ObjectsPreview.Patches.HiddenObjectiveVisibilityPatch',$true)
-    $method = $hidden.GetMethod('TargetMethod',$flags).Invoke($null,$null)
+    # Resolve all SPT patches without applying any of them in the test process.
+    # The optional tracker supplies a parameterless Update method at runtime.
+    $standIn = $client.GetType('ObjectsPreview.ObjectsPreviewPlugin+PreviewUpdate',$true).GetMethod('Update',$flags)
+    $targets = @{
+        HiddenObjectiveVisibilityPatch = '_StartCreateViewListOperation_b__0'
+        QuestObjectiveViewShowPatch = 'Show'
+        QuestObjectiveViewClosePatch = 'Close'
+        StoryObjectivePatch = 'Show'
+        StoryVisibilityPatch = 'UpdateVisibility'
+        LocationSummaryPatch = 'Show'
+        TrackerClickPatch = 'Update'
+        TasksSortPatch = 'Sort'
+    }
+    $patches = @($client.GetTypes() | Where-Object { $_.BaseType.FullName -eq 'SPTushonka.Reflection.Patching.ModulePatch' })
+    Assert-Contract ($patches.Count -eq $targets.Count) 'all built-in and optional patches use SPT ModulePatch'
+    $owners = [Collections.Generic.HashSet[string]]::new()
+    $resolved = @{}
+    foreach ($type in $patches) {
+        $constructor = $type.GetConstructors($flags) | Where-Object { !$_.IsStatic }
+        $arguments = [object[]]@()
+        if ($type.Name -eq 'TrackerClickPatch') { $arguments = [object[]]@($standIn) }
+        $instance = $constructor.Invoke($arguments)
+        $method = $type.GetMethod('GetTargetMethod',$flags).Invoke($instance,$null)
+        Assert-Contract ($method.Name -ceq $targets[$type.Name] -and !$instance.IsActive) "resolve $($type.Name) offline"
+        Assert-Contract ($instance.HarmonyId.StartsWith('com.volcano.questpreview.') -and $owners.Add($instance.HarmonyId)) "unique SPT patch owner for $($type.Name)"
+        $resolved[$type.Name] = $method
+    }
+    Assert-Contract ($resolved.QuestObjectiveViewShowPatch -eq $show -and $resolved.QuestObjectiveViewClosePatch.DeclaringType -eq $view) 'native quest view patch targets'
+    Assert-Contract ($resolved.StoryObjectivePatch.DeclaringType -eq $story -and $resolved.StoryVisibilityPatch.DeclaringType -eq $story) 'native story patch targets'
+    Assert-Contract ($resolved.TrackerClickPatch -eq $standIn) 'tracker uses only its supplied method'
+    Assert-Contract ($resolved.TasksSortPatch.GetParameters()[0].ParameterType.Name -eq 'IComparer`1') 'task sorting adapter targets the comparer overload'
+    $method = $resolved.HiddenObjectiveVisibilityPatch
     Assert-Contract ($method.ReturnType -eq [bool] -and $method.GetParameters()[0].ParameterType.Name -eq 'Condition') 'visibility predicate'
     Assert-Contract ($null -ne $hidden.GetField('ConditionsField',$flags).GetValue($null)) 'condition refresh member'
     $components = @($client.GetTypes() | Where-Object { $_.IsSubclassOf([UnityEngine.MonoBehaviour]) })
@@ -72,6 +103,14 @@ try {
     )) {
         $result = $mode.Invoke($null,@($case[0],$case[1],$case[2],$case[3],$case[4],[single]$case[5],[single]$case[6]))
         Assert-Contract ($result.ToString() -eq $case[7]) "layout $($case[7]) at $($case[5])"
+    }
+    $listWidth = $layout.GetMethod('ListWidth',$flags)
+    foreach ($case in @(
+        @(1900,164,228,264), @(1900,279,154,315), @(1900,128,110,240),
+        @(1900,89,362.2,399), @(1900,192,2300,748), @(320,310,490,320), @(195,110,85,195)
+    )) {
+        $actual = $listWidth.Invoke($null,@([single]$case[0],[single]$case[1],[single]$case[2],[single]18))
+        Assert-Contract ($actual -eq $case[3]) "map tooltip fits title and widest row with canvas limit $case"
     }
     $hoverType = $client.GetType('ObjectsPreview.UI.HoverState',$true)
     $hover = [Activator]::CreateInstance($hoverType,$true)
@@ -279,6 +318,157 @@ public sealed class PreviewTestDropdown {
     Assert-Contract ([UnityEngine.EventSystems.IPointerEnterHandler].IsAssignableFrom($tile)) 'item name hover'
     Assert-Contract ([UnityEngine.EventSystems.IPointerExitHandler].IsAssignableFrom($tile)) 'item name cleanup'
     Assert-Contract ([UnityEngine.EventSystems.IPointerClickHandler].IsAssignableFrom($tile)) 'item link click handler'
+    $menuClosed = $eft.GetType('EFT.UI.SimpleContextMenu',$true).GetProperty('OnMenuClosed',$flags).PropertyType
+    Assert-Contract ($menuClosed.GetMethod('Subscribe', [type[]]@([Il2CppSystem.Action])).ReturnType -eq [Il2CppSystem.Action]) 'shared context menu close event supports unsubscribe'
+    $tile.GetMethod('ReleaseMenu',$flags).Invoke($null,$null)
+    Assert-Contract (!$tile.GetProperty('MenuOpen',$flags).GetValue($null)) 'releasing the preview menu clears tracking'
+    $cellInput = $client.GetType('ObjectsPreview.UI.ObjectiveCellInput',$true)
+    Assert-Contract (!$cellInput.GetProperty('HasOwner',$flags).GetValue($null)) 'idle hover check does not require a native Unity domain'
+    $cellInput.GetMethod('TickHover',$flags).Invoke($null,$null)
+    $buildModel = New-PreviewData ObjectivePreviewModel
+    $requiredMods = $buildModel.GetType().GetField('AssemblyParts',$flags).GetValue($buildModel)
+    $requiredMods.Add('owned')
+    $requiredMods.Add('missing')
+    $buildDoc = $newDoc.Invoke(@('Gunsmith'))
+    $missingMods = [Collections.Generic.HashSet[string]]::new()
+    [void]$missingMods.Add('missing')
+    $contentType.GetProperty('MissingAssemblyParts',$flags).SetValue($buildDoc,$missingMods)
+    $contentType.GetMethod('Group',$flags).Invoke($buildDoc,@('Needed',$missingMods,$false))
+    $buildDoc = $compose.Invoke($null,@($buildModel,$buildDoc))
+    $groups = $contentType.GetField('Groups',$flags).GetValue($buildDoc)
+    Assert-Contract ($groups.Count -eq 2 -and $groups[0].Ids[0] -eq 'missing' -and
+        $groups[1].Ids.Count -eq 1 -and $groups[1].Ids[0] -eq 'owned') 'missing mods first without repeated icons'
+    $locationShow = $eft.GetType('EFT.UI.LocationButton',$true).GetMethod('Show',$flags)
+    $buttonPatch = $client.GetType('ObjectsPreview.Patches.LocationSummaryPatch',$true).GetMethod('Postfix',$flags)
+    Assert-Contract ($locationShow.GetParameters()[0].ParameterType -eq $buttonPatch.GetParameters()[1].ParameterType) 'map button location argument'
+    Assert-Contract ($buttonPatch.DeclaringType.BaseType.FullName -eq 'SPTushonka.Reflection.Patching.ModulePatch' -and
+        $buttonPatch.CustomAttributes.AttributeType.Name -contains 'PatchPostfixAttribute') 'native location binding uses the SPT postfix'
+    $screenType = $eft.GetType('EFT.UI.Matchmaker.MatchMakerSelectionLocationScreen',$true)
+    Assert-Contract ($screenType.GetProperty('_selectedDateTime',$flags).PropertyType -eq [JsonType.EDateTime] -and
+        $screenType.GetProperty('_chosenSideType',$flags).PropertyType -eq [EFT.ESideType]) 'map screen time and role selectors'
+    $mapSource = Get-Content -Raw (Join-Path $project 'UI/LocationSummaryScreen.cs')
+    Assert-Contract ($mapSource.Contains('input.Configure(input.ShowTooltip, null,') -and !$mapSource.Contains('ShowPinned')) 'map left click previews without pinning'
+    $summary = $client.GetType('ObjectsPreview.UI.RaidObjectives',$true)
+    $visibility = $summary.GetMethod('ShowIcon',$flags)
+    $iconsType = $client.GetType('ObjectsPreview.RaidIconMode',$true)
+    foreach ($case in @(@('Off',$false,$false),@('WithObjectives',$false,$true),@('Always',$true,$true))) {
+        $modeValue = [Enum]::Parse($iconsType,$case[0])
+        Assert-Contract ($visibility.Invoke($null,@($modeValue,$false)) -eq $case[1]) "empty location $($case[0])"
+        Assert-Contract ($visibility.Invoke($null,@($modeValue,$true)) -eq $case[2]) "matched location $($case[0])"
+    }
+    $targetType = $client.GetType('ObjectsPreview.UI.RaidObjectives+Target',$true)
+    $accepts = $targetType.GetMethod('Accepts',$flags)
+    foreach ($case in @(
+        @('factory4_day','Pmc',$true,$false,'factory4_night',$false),
+        @('factory4_night','Pmc',$true,$false,'factory4_night',$true),
+        @('factory4_night','Savage',$true,$false,'factory4_night',$false),
+        @('factory4_night','Savage',$false,$false,'factory4_night',$true),
+        @('addon_island','Savage',$true,$true,'ADDON_ISLAND',$true),
+        @('addon_island','Pmc',$true,$true,'addon-db-id',$false),
+        @('addon_island','Random',$true,$true,'addon-db-id',$true),
+        @('addon_island','Pmc',$false,$true,'any',$false)
+    )) {
+        $target = [Activator]::CreateInstance($targetType,[object[]]@($case[0],'addon-db-id','Map',[Enum]::Parse([EFT.ESideType],$case[1]),$case[2]))
+        $keys = [System.Collections.Generic.List[string]]::new()
+        $keys.Add('unrelated-map')
+        $keys.Add($case[4])
+        Assert-Contract ($accepts.Invoke($target,@($case[3],$keys)) -eq $case[5]) "shared summary and icon filters $case"
+    }
+    # An empty icon must never appear merely because the tooltip contains a
+    # heading, a hint or an empty-state row. Exercise the production grouping.
+    $snapshot = [Activator]::CreateInstance($summary,$true)
+    $entries = $summary.GetField('_entries',$flags).GetValue($snapshot)
+    $entryType = $client.GetType('ObjectsPreview.UI.RaidObjectives+Entry',$true)
+    $hasMapRows = $summary.GetMethod('HasObjectives',$flags)
+    $addMapRows = $summary.GetMethod('AddRows',$flags)
+    foreach ($sample in @(
+        @($true,'S1','factory4_night'),@($false,'P1','factory4_night'),
+        @($true,'S2','factory4_night'),@($false,'P2','factory4_day'),@($false,'P3','any')
+    )) {
+        $keys = [System.Collections.Generic.List[string]]::new()
+        $keys.Add($sample[2])
+        $entries.Add([Activator]::CreateInstance($entryType,[object[]]@($sample[0],$sample[1],$keys,$null)))
+    }
+    foreach ($case in @(
+        @('factory4_day','Pmc',$true,'PMC · 1|P2'),
+        @('factory4_day','Savage',$true,''),
+        @('factory4_night','Pmc',$true,'PMC · 1|P1'),
+        @('factory4_night','Savage',$true,'Scav · 2|S1|S2'),
+        @('factory4_night','Savage',$false,'PMC · 1|P1|Scav · 2|S1|S2'),
+        @('empty_map','Pmc',$false,'')
+    )) {
+        $target = [Activator]::CreateInstance($targetType,[object[]]@($case[0],'db','Map',[Enum]::Parse([EFT.ESideType],$case[1]),$case[2]))
+        $mapDoc = $newDoc.Invoke(@('map summary'))
+        $addMapRows.Invoke($snapshot,@($mapDoc,$target))
+        $expectedRows = if ($case[3]) { $case[3] } else { $client.GetType('ObjectsPreview.UiText').GetProperty('MapEmpty',$flags).GetValue($null) }
+        Assert-Contract (((Read-TooltipParts $mapDoc) -join '|') -ceq $expectedRows) "map lines grouped by role $case"
+        Assert-Contract ($hasMapRows.Invoke($snapshot,@($target)) -eq [bool]$case[3]) "map icon agrees with actual objectives $case"
+    }
+    $snapshot.GetType().GetMethod('Reset',$flags).Invoke($snapshot,$null)
+    Assert-Contract ($entries.Count -eq 0) 'closing map selection releases the quest snapshot'
+    $matchesLocation = $summary.GetMethod('Matches',$flags)
+    foreach ($case in @(
+        @('factory4_night','factory4_day','55f2d3fd4bdc2d5f408b4567',$false),
+        @('factory4_day','factory4_night','59fc81d786f774390775787e',$false),
+        @('factory4_night','factory4_night','59fc81d786f774390775787e',$true),
+        @('Sandbox','Sandbox_high','65b8d6f5cdde2479cb2a3125',$false),
+        @('factory_event','factory4_night','59fc81d786f774390775787e',$false),
+        @('any','Woods','5704e3c2d2720bac5b8b4567',$false),
+        @('addon_island','Addon_Island','abcd',$true),
+        @('abcd','Addon_Island','abcd',$true)
+    )) {
+        Assert-Contract ($matchesLocation.Invoke($null,@($case[0],$case[1],$case[2])) -eq $case[3]) "map filter $case"
+    }
+    $role = $summary.GetMethod('ShowRole',$flags)
+    foreach ($scav in $true,$false) {
+        foreach ($side in [EFT.ESideType]::Pmc,[EFT.ESideType]::Savage) {
+            Assert-Contract ($role.Invoke($null,@($scav,$true,$side)) -eq ($scav -eq ($side -eq [EFT.ESideType]::Savage))) "raid role $side"
+            Assert-Contract ($role.Invoke($null,@($scav,$false,$side))) "both roles $side"
+        }
+    }
+    $addonApi = $client.GetType('ObjectsPreview.Addons.QuestPreviewApi',$true)
+    $resolve = $addonApi.GetMethod('Resolve',$flags)
+    $mapCallback = [Func[string,string,string[]]]{param($q,$c) if ($q -eq 'Q' -and $c -eq 'C') { return ,([string[]]@('Island','Island')) }}
+    $sub = $addonApi.GetMethod('RegisterMapResolver',$flags).Invoke($null,@($mapCallback))
+    $maps = [System.Collections.Generic.List[string]]::new()
+    $resolve.Invoke($null,@('Q','C',$maps))
+    Assert-Contract ($maps.Count -eq 1 -and $maps[0] -eq 'Island') 'addon map registration and deduplication'
+    $sub.Dispose()
+    $maps.Clear()
+    $resolve.Invoke($null,@('Q','C',$maps))
+    Assert-Contract ($maps.Count -eq 0) 'addon map unsubscription'
+    $noteCallback = [Func[string,string,string]]{param($q,$c) "<b>$q-$c</b>"}
+    $noteSub = $addonApi.GetMethod('RegisterObjectiveNote',$flags).Invoke($null,@($noteCallback))
+    $notes = $addonApi.GetMethod('Notes',$flags)
+    $values = @($notes.Invoke($null,@('Q','C')))
+    Assert-Contract ($values.Count -eq 1 -and $values[0] -eq '＜b＞Q-C＜/b＞') 'addon notes use plain text'
+    $noteSub.Dispose()
+    Assert-Contract (@($notes.Invoke($null,@('Q','C'))).Count -eq 0) 'addon note unsubscription'
+    $raidWorld = $client.GetType('ObjectsPreview.RuntimeApi',$true).GetMethod('IsRaidWorld',$flags)
+    foreach ($case in @(
+        @($false,$false,'',$false),
+        @($true,$true,'',$false),
+        @($true,$false,'Hideout',$false),
+        @($true,$false,'599319c986f7740dca3070a6',$false),
+        @($true,$false,'Woods',$true),
+        @($true,$false,'custom_raid_map',$true)
+    )) {
+        Assert-Contract ($raidWorld.Invoke($null,@($case[0],$case[1],$case[2])) -eq $case[3]) "wishlist and item menu raid guard $case"
+    }
+    $starType = $client.GetType('ObjectsPreview.UI.WishlistStar',$true)
+    Assert-Contract ([UnityEngine.EventSystems.IPointerClickHandler].IsAssignableFrom($starType)) 'wishlist has its own click target'
+    Assert-Contract ([UnityEngine.EventSystems.IPointerDownHandler].IsAssignableFrom($starType)) 'wishlist requires a press on the current page'
+    $starScale = $starType.GetMethod('PulseScale',$flags)
+    $toggle = $starType.GetMethod('ToggleTarget',$flags)
+    Assert-Contract ($toggle.Invoke($null,@($false,$false)) -eq $true) 'empty star requests addition'
+    Assert-Contract ($toggle.Invoke($null,@($true,$true)) -eq $false) 'gold star requests removal'
+    Assert-Contract ($null -eq $toggle.Invoke($null,@($false,$true))) 'stale empty star cannot remove an item'
+    Assert-Contract ($null -eq $toggle.Invoke($null,@($true,$false))) 'stale gold star cannot add an item'
+    foreach ($elapsed in 0,0.26,1) {
+        Assert-Contract ($starScale.Invoke($null,@([float]$elapsed)) -eq 1) "star resting scale at $elapsed"
+    }
+    $starPeak = $starScale.Invoke($null,@([float]0.13))
+    Assert-Contract ($starPeak -gt 1 -and $starPeak -le 1.25) 'short wishlist confirmation pulse'
     Assert-Contract ([UnityEngine.EventSystems.IScrollHandler].IsAssignableFrom($follower)) 'root consumes wheel events'
     $auditFile = Join-Path $project 'artifacts/condition-audit.json'
     if (Test-Path $auditFile) {
@@ -341,6 +531,11 @@ public sealed class PreviewTestDropdown {
     Assert-Contract ($null -eq $normalize.Invoke($null,@($key,$key,'bossBullyBlackDiv'))) 'reject echoed locale key'
     Assert-Contract ($role.GetMethod('FallbackRoleName',$flags).Invoke($null,@('bossStormtrooper')) -eq 'Stormtrooper') 'missing mod role fallback'
     $shortcut = $client.GetType('ObjectsPreview.UI.ObjectiveButtonLayout',$true)
+    $rightEdge = $shortcut.GetMethod('LocationRightEdge',$flags)
+    foreach ($left in @(0,-5,-10,-12,-16,-26)) {
+        $right = $rightEdge.Invoke($null,@([single]$left))
+        Assert-Contract ($right -le -18 -and $right -le $left - 6) "map hit area clears native marker and selection by six units at $left"
+    }
     $glyphSize = $shortcut.GetField('IconSize',$flags).GetRawConstantValue()
     $hitSize = $shortcut.GetField('HitSize',$flags).GetRawConstantValue()
     Assert-Contract ($glyphSize -eq 24 -and $hitSize -eq 28) 'uniform shortcut glyph and transparent hit padding'
@@ -394,6 +589,12 @@ public sealed class PreviewTestDropdown {
         Assert-Contract ($areaRadius -gt 70*$fit) "area padding at zoom $zoom"
     }
     $header = $client.GetType('ObjectsPreview.UI.StoryObjectiveBinding',$true).GetMethod('HeaderHeight',$flags)
+    $storyDone = $client.GetType('ObjectsPreview.UI.ObjectivePreviewController+ItemRenderer',$true).GetMethod('IsStoryComplete',$flags)
+    $storyStatus = $storyDone.GetParameters()[0].ParameterType
+    foreach ($state in 'Active','Completed','Incomplete','Failed','Skipped') {
+        $marked = $storyDone.Invoke($null,@([Enum]::Parse($storyStatus,$state)))
+        Assert-Contract ($marked -eq ($state -eq 'Completed')) "story item check follows native state $state"
+    }
     foreach ($cell in 32,46,72) {
         $rowHeight = $header.Invoke($null,@([float]$cell,[float]-1))
         Assert-Contract ($rowHeight -eq $cell + 4) "story row leaves room for the full $cell cell"
@@ -536,7 +737,7 @@ public sealed class PreviewTestDropdown {
     Set-Content -LiteralPath $legacyConfig -Value @('[3. 界面]', '物品格大小 = 39')
     $newConfig = Join-Path $testFolder 'com.volcano.questpreview.cfg'
     Set-Content -LiteralPath $oldConfig -Value @('[3. 界面]', '物品格大小 = 32','双击间隔 = 0.5','[2. 地图联动]','定位黄光 = false',
-        '[5. 悬停与阅读]','停留后展开 = false','提示框自动轮播 = false','[3. 界面]','提示框 显示组合方式 = true')
+        '[5. 悬停与阅读]','停留后展开 = false','提示框自动轮播 = false','选图页任务汇总 = false','[3. 界面]','提示框 显示组合方式 = true')
     $oldHash = (Get-FileHash $oldConfig).Hash
     $configType = $bepCore.GetType('BepInEx.Configuration.ConfigFile',$true)
     $cfg = [Activator]::CreateInstance($configType,[object[]]@([string]$newConfig,$false,$null))
@@ -546,6 +747,8 @@ public sealed class PreviewTestDropdown {
     $bindSettings.Invoke($null,[object[]]@(,$cfg))
     function Read-Setting([string]$name) { $settingsType.GetField($name,$flags).GetValue($null) }
     function Read-Option([string]$name) { $settingsType.GetProperty($name,$flags).GetValue($null) }
+    Assert-Contract ((Read-Option 'RaidIcons').ToString() -eq 'Off') 'legacy selection summary off remains off'
+    (Read-Setting 'RaidObjectivesEntry').Value = [Enum]::Parse($iconsType,'Always')
     Assert-Contract ((Read-Option 'Display') -eq $manual -and (Read-Option 'RotateRows') -and
         !(Read-Option 'Rotate') -and (Read-Setting 'ShowTooltipCombination').Value.ToString() -eq 'Always') 'legacy bool migration'
     $cellSize = $settingsType.GetMethod('CellSizeFor',$flags)
@@ -599,23 +802,30 @@ public sealed class PreviewTestDropdown {
             }
             $display
         }
-        Assert-Contract (@($labels | Where-Object IsAdvanced).Count -eq 9) "F12 $lang advanced filter"
+        Assert-Contract (@($labels | Where-Object IsAdvanced).Count -eq 11) "F12 $lang advanced filter"
         Assert-Contract (@($labels | Where-Object CustomDrawer).Count -eq 5) "F12 $lang percentage sliders"
-        foreach ($name in 'DisplayMode','CycleMode','SummaryMode') {
+        foreach ($name in 'DisplayMode','CycleMode','SummaryMode','AreaLearningMode','RaidIconMode') {
             $enum = $client.GetType("ObjectsPreview.$name",$true)
             foreach ($field in $enum.GetFields([Reflection.BindingFlags]'Static,Public')) {
                 $choice = $field.GetCustomAttributes([ComponentModel.DescriptionAttribute],$false)[0].Description
                 Assert-Contract ($choice -and ($choice -match '[\u4e00-\u9fff]') -eq $zh) "choice $lang $name $field"
             }
         }
-        Assert-Contract ($labels.Count -eq 30 -and ($labels.Category|Sort-Object -Unique).Count -eq 6) "F12 $lang categories and settings"
-        Assert-Contract (($labels.DispName|Sort-Object -Unique).Count -eq 30) "unique F12 $lang labels"
+        Assert-Contract ($labels.Count -eq 35 -and ($labels.Category|Sort-Object -Unique).Count -eq 6) "F12 $lang categories and settings"
+        Assert-Contract (($labels.DispName|Sort-Object -Unique).Count -eq 35) "unique F12 $lang labels"
         Assert-Contract (!$change.Invoke($null,@($lang))) "no rebuild on unchanged locale $lang"
     }
     Assert-Contract ((Get-FileHash $newConfig).Hash -eq $hash -and (Get-FileHash $oldConfig).Hash -eq $oldHash) 'locale switch does not rewrite configuration'
     $cfg = [Activator]::CreateInstance($configType,[object[]]@([string]$newConfig,$false,$null))
     $bindSettings.Invoke($null,[object[]]@(,$cfg))
     Assert-Contract (($cellSize.Invoke($null,@($true)) -eq 62) -and ($cellSize.Invoke($null,@($false)) -eq 32)) 'new settings win on reload'
+    Assert-Contract ((Read-Option 'RaidIcons').ToString() -eq 'Always') 'always visible survives config reload'
+    $oldOn = Join-Path $testFolder 'old-on.cfg'
+    Set-Content -LiteralPath $oldOn -Value @('[5. 悬停与阅读]','选图页任务汇总 = true')
+    $oldOnConfig = [Activator]::CreateInstance($configType,[object[]]@([string]$oldOn,$false,$null))
+    $bindSettings.Invoke($null,[object[]]@(,$oldOnConfig))
+    Assert-Contract ((Read-Option 'RaidIcons').ToString() -eq 'WithObjectives') 'legacy selection summary on defaults to matched locations'
+    $bindSettings.Invoke($null,[object[]]@(,$cfg))
     $legacyOnly = Join-Path $testFolder 'legacy-only'
     [void](New-Item -ItemType Directory -Path $legacyOnly)
     Assert-Contract ((Read-Option 'Display') -eq $manual -and (Read-Setting 'AutoPlay').Value.ToString() -eq 'Rows' -and
@@ -625,6 +835,7 @@ public sealed class PreviewTestDropdown {
     $legacyCfg = [Activator]::CreateInstance($configType,[object[]]@([string]$legacyTarget,$false,$null))
     $bindSettings.Invoke($null,[object[]]@(,$legacyCfg))
     Assert-Contract ($cellSize.Invoke($null,@($false)) -eq 39) 'oldest config still imports when intermediate GUID is absent'
+    Assert-Contract ((Read-Option 'RaidIcons').ToString() -eq 'WithObjectives' -and (Read-Option 'SelectedRoleOnly')) 'only matching objectives for selected role by default'
     Assert-Contract ((Read-Option 'Display') -eq $smart -and (Read-Option 'Hints') -and
         (Read-Setting 'AutoPlay').Value.ToString() -eq 'Both' -and (Read-Setting 'ShowTooltipCombination').Value.ToString() -eq 'ExpandedOnly') 'fresh mode defaults'
     foreach ($test in @(@('Off',$false,$false),@('Tooltips',$false,$true),@('Rows',$true,$false),@('Both',$true,$true))) {
@@ -639,9 +850,13 @@ public sealed class PreviewTestDropdown {
         Assert-Contract ($showSummary.Invoke($null,@($false)) -eq $test[1] -and $showSummary.Invoke($null,@($true)) -eq $test[2]) "summary $test"
     }
     $changesFor = $settingsType.GetMethod('ChangesFor',$flags)
+    Assert-Contract ((Read-Option 'Learning').ToString() -eq 'OnDemand' -and !(Read-Option 'MeasurePerformance')) 'no automatic scan or performance logging by default'
+    foreach ($name in 'AreaLearning','PerformanceLogging') {
+        Assert-Contract ([int]$changesFor.Invoke($null,[object[]]@(,(Read-Setting $name))) -eq 0) "$name does not rebuild the UI"
+    }
     foreach ($test in @(@('DebugLogging',0),@('DoubleClickSeconds',0),@('HoverDelay',0),@('IconBudget',32),
         @('ItemCellSize',64),@('ProgressPreviewSize',128),@('AnalyzeBuilds',256),@('ShowHiddenObjectives',6),
-        @('ShowControls',1),@('MapZoom',1),@('EnableFocusGlow',16),@('ModEnabled',14))) {
+        @('ShowControls',1),@('RaidObjectivesEntry',1),@('SelectedRoleOnlyEntry',1),@('MapZoom',1),@('EnableFocusGlow',16),@('ModEnabled',14))) {
         $impact = $changesFor.Invoke($null,[object[]]@(,(Read-Setting $test[0])))
         Assert-Contract ([int]$impact -eq $test[1]) "refresh scope $test"
     }
@@ -660,13 +875,13 @@ public sealed class PreviewTestDropdown {
             if ($str -cnotin $catalog.Values) { throw "Missing F12 translation: $str" }
         }
     }
-    foreach ($name in 'DisplayMode','CycleMode','SummaryMode') {
+    foreach ($name in 'DisplayMode','CycleMode','SummaryMode','AreaLearningMode','RaidIconMode') {
         foreach ($field in $client.GetType("ObjectsPreview.$name",$true).GetFields([Reflection.BindingFlags]'Static,Public')) {
             $choice = $field.GetCustomAttributes([ComponentModel.DescriptionAttribute],$false)[0].Description
             Assert-Contract ($catalog["F12.Choice.$name.$($field.Name)"] -ceq $choice) "English mode label $name $field"
         }
     }
-    Assert-Contract ($catalog.Count -eq 456) 'complete language pack template'
+    Assert-Contract ($catalog.Count -eq 483) 'complete language pack template'
     Copy-Item (Join-Path $project 'Languages/fr.example.json') (Join-Path $packFolder 'fr.json')
     Set-Content (Join-Path $packFolder 'fr-ca.json') '{"F12.Title":"Test titre","Kill":"Cible","CycleTargets":"{3}","MetGreen":"<b>x</b>","FloorFormat":"{2} {1} {0}","Gear":42}'
     Assert-Contract ($switchPack.Invoke($null,@('fr_CA',[string]$packFolder))) 'load language plus region'

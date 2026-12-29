@@ -8,6 +8,9 @@ using EFT.InventoryLogic;
 using EFT.Quests;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
+#if IL2CPP
+using EFT.UI.Quests;
+#endif
 using ObjectsPreview.Conditions;
 using ObjectsPreview.Integrations;
 using ObjectsPreview.Models;
@@ -23,11 +26,15 @@ namespace ObjectsPreview.UI
             private bool _inventoryDirty;
             private int _revision;
             private int _stock;
+#if IL2CPP
+            private MainQuestTaskView _storyRow;
+            private bool _storyCompleted;
+            private float _nextStoryCheck;
+#endif
             internal int Revision() => _revision;
-            // The IL2CPP wrapper exposes managed event accessors. Keep the same delegates for removal.
-            private Action<AddItemEventArgs> _added;
-            private Action<RemoveItemEventArgs> _removed;
-            private Action<RefreshItemEventArgs> _refreshed;
+            private InventoryIndex _index;
+            private bool _resumeInventory, _resumeIcon;
+            private ItemIconCache.IconRequestHandle _rowIcon;
             private Item _item;
             private readonly List<Item> _previewItems = new List<Item>();
             private int _previewItemIndex;
@@ -52,6 +59,9 @@ namespace ObjectsPreview.UI
 
             internal override void Reset()
             {
+#if IL2CPP
+                _storyRow = null;
+#endif
                 UnsubscribeInventoryEvents();
                 PauseRotation(false);
                 _usingRecommendedWeaponPreview = false;
@@ -63,11 +73,22 @@ namespace ObjectsPreview.UI
 
             internal override void Tick()
             {
+#if IL2CPP
+                // A handover may finish after the last inventory event. No stash scan needed.
+                if (!_inventoryDirty && _storyRow is not null && Time.unscaledTime >= _nextStoryCheck)
+                {
+                    _nextStoryCheck = Time.unscaledTime + 0.2f;
+                    if (_storyRow != null && _storyCompleted != IsStoryComplete(_storyRow.Status))
+                        RefreshCellProgress();
+                }
+#endif
                 // One inventory operation can raise several events for the same row.
                 if (_inventoryDirty)
                 {
                     _inventoryDirty = false;
                     RefreshInventoryProgress();
+                    if (Row._model?.Kind == ObjectivePreviewKind.WeaponAssembly && Settings.WeaponAnalysis)
+                        Row._input?.RefreshIfExpanded();
                 }
                 if (Row._model == null || (Row._model.Kind != ObjectivePreviewKind.Item &&
                     Row._model.Kind != ObjectivePreviewKind.WeaponAssembly) ||
@@ -126,6 +147,10 @@ namespace ObjectsPreview.UI
                     OnItemPointerEnter,
                     OnItemPointerExit);
                 Row.LocationView.PrepareMapPin(Row.LocationView.ShouldForceMapPinForAction());
+#if IL2CPP
+                _storyRow = Row._view as MainQuestTaskView ?? Row._view.GetComponentInParent<MainQuestTaskView>();
+                _nextStoryCheck = 0f;
+#endif
                 SubscribeInventoryEvents();
                 RefreshInventoryProgress();
                 int version = Row._bindVersion;
@@ -135,13 +160,14 @@ namespace ObjectsPreview.UI
                     return;
                 }
                 string currentTemplate = _item.TemplateId;
-                ItemIconCache.Request(currentTemplate,
+                _rowIcon = ItemIconCache.Request(currentTemplate,
                     sprite => OnItemIconLoaded(currentTemplate, sprite, version), true);
                 PrefetchUpcomingItems();
             }
 
             private void BindWeaponAssemblyPreview()
             {
+                SubscribeInventoryEvents();
                 bool recommendationRendered = false;
                 _usingRecommendedWeaponPreview = false;
                 _previewItems.Clear();
@@ -191,7 +217,7 @@ namespace ObjectsPreview.UI
 
             private void RequestItemInstanceIcon(Item item, int version)
             {
-                ItemIconCache.RequestInstance(item, sprite =>
+                _rowIcon = ItemIconCache.RequestInstance(item, sprite =>
                 {
                     if (Row == null || version != Row._bindVersion || Row._itemImage == null || _item != item)
                         return;
@@ -206,7 +232,7 @@ namespace ObjectsPreview.UI
                     if (item != null)
                     {
                         string templateId = item.TemplateId;
-                        ItemIconCache.Request(templateId,
+                        _rowIcon = ItemIconCache.Request(templateId,
                             loaded => OnItemIconLoaded(templateId, loaded, version), true);
                     }
                 });
@@ -331,6 +357,7 @@ namespace ObjectsPreview.UI
                 _item = _previewItems[_previewItemIndex];
                 RefreshItemRotationIndicator();
                 PrefetchUpcomingItems();
+                _rowIcon?.Cancel();
                 if (ItemIconCache.TryGet(_item.TemplateId, out Sprite sprite))
                 {
                     Row._itemImage.sprite = sprite;
@@ -343,7 +370,7 @@ namespace ObjectsPreview.UI
                     Row._itemImage.enabled = false;
                     int version = Row._bindVersion;
                     string templateId = _item.TemplateId;
-                    ItemIconCache.Request(templateId, loaded => OnItemIconLoaded(templateId, loaded, version), true);
+                    _rowIcon = ItemIconCache.Request(templateId, loaded => OnItemIconLoaded(templateId, loaded, version), true);
                 }
             }
 
@@ -368,48 +395,49 @@ namespace ObjectsPreview.UI
 
             internal void SubscribeInventoryEvents()
             {
-                if (Row._itemController == null || _added != null)
-                {
-                    return;
-                }
+                var owner = Row._itemController ?? Row._questController?.InventoryController;
+                if (owner != null && _index == null)
+                    _index = InventoryIndex.Attach(owner, MarkDirty);
+            }
 
-                _added = OnInventoryItemAdded;
-                _removed = OnInventoryItemRemoved;
-                _refreshed = OnInventoryItemRefreshed;
-                Row._itemController.AddItemEvent += _added;
-                Row._itemController.RemoveItemEvent += _removed;
-                Row._itemController.RefreshItemEvent += _refreshed;
+            internal void Suspend()
+            {
+                _resumeInventory |= _index != null;
+                _resumeIcon |= _rowIcon?.Callback != null;
+                Detach();
+            }
+
+            internal void Resume()
+            {
+                if (_resumeInventory)
+                {
+                    _resumeInventory = false;
+                    SubscribeInventoryEvents();
+                    MarkDirty();
+                }
+                if (!_resumeIcon) return;
+                _resumeIcon = false;
+                if (_item == null || Row._active != this) return;
+                if (_usingRecommendedWeaponPreview) RequestItemInstanceIcon(_item, Row._bindVersion);
+                else ApplyCurrentPreviewItem();
             }
 
             internal void UnsubscribeInventoryEvents()
             {
+                _resumeInventory = _resumeIcon = false;
+                Detach();
+            }
+
+            private void Detach()
+            {
+                _rowIcon?.Cancel();
+                _rowIcon = null;
                 _inventoryDirty = false;
-                if (Row._itemController == null || _added == null)
-                {
-                    return;
-                }
-
-                Row._itemController.AddItemEvent -= _added;
-                Row._itemController.RemoveItemEvent -= _removed;
-                Row._itemController.RefreshItemEvent -= _refreshed;
-                _added = null;
-                _removed = null;
-                _refreshed = null;
+                _index?.Detach(MarkDirty);
+                _index = null;
             }
 
-            private void OnInventoryItemAdded(AddItemEventArgs args)
-            {
-                _inventoryDirty = true;
-                _revision++;
-            }
-
-            private void OnInventoryItemRemoved(RemoveItemEventArgs args)
-            {
-                _inventoryDirty = true;
-                _revision++;
-            }
-
-            private void OnInventoryItemRefreshed(RefreshItemEventArgs args)
+            private void MarkDirty()
             {
                 _inventoryDirty = true;
                 _revision++;
@@ -422,18 +450,39 @@ namespace ObjectsPreview.UI
                     return;
                 }
 
-                int current = _stock = CountMatchingInventoryItems();
+                _stock = CountMatchingInventoryItems();
                 _revision++;
+                RefreshCellProgress();
+            }
+
+#if IL2CPP
+            internal static bool IsStoryComplete(MainQuestTaskView.EConditionStatus status) =>
+                status == MainQuestTaskView.EConditionStatus.Completed;
+#endif
+
+            private void RefreshCellProgress()
+            {
                 int required = Math.Max(1, Row._model.RequiredCount);
-                Row._countText.text = string.Format("{0}/{1}", current, required);
                 // Having a beacon or placement item is only a readiness signal; it does
                 // not mean the in-raid action itself has been completed. Keep the large
                 // completion overlay exclusive to ordinary item acquisition/handover.
                 bool isActionItem = Row._model.Action != null &&
                     (Row._model.Action.Kind == ObjectiveActionKind.LeaveItemAtLocation ||
                      Row._model.Action.Kind == ObjectiveActionKind.PlaceBeacon);
-                Row._doneText.gameObject.SetActive(!isActionItem && Row._model.NestedItem == null &&
-                    Row._condition?.GetType().Name != "ConditionExamineItem" && current >= required);
+                bool ready = !isActionItem && Row._model.NestedItem == null &&
+                    Row._condition?.GetType().Name != "ConditionExamineItem" && _stock >= required;
+                bool completed = false;
+#if IL2CPP
+                // In story rows only the game's check mark indicates completion. The
+                // tooltip still shows actual stock, even after items have been handed in.
+                if (_storyRow != null)
+                {
+                    completed = _storyCompleted = IsStoryComplete(_storyRow.Status);
+                    ready = false;
+                }
+#endif
+                Row._countText.text = completed ? string.Empty : $"{_stock}/{required}";
+                Row._doneText.gameObject.SetActive(completed || ready);
                 if (Row._doneText.gameObject.activeSelf)
                 {
                     Row._doneText.transform.SetAsLastSibling();
@@ -474,21 +523,8 @@ namespace ObjectsPreview.UI
                     long total = 0;
                     for (int i = 0; i < Row._model.ItemTemplateIds.Count; i++)
                     {
-                        IEnumerable<Item> matchingItems =
-                            Row._questController.InventoryController.Inventory.GetAllItemByTemplate(
-                                Row._model.ItemTemplateIds[i]);
-                        if (matchingItems == null)
-                        {
-                            continue;
-                        }
-
-                        foreach (Item matchingItem in matchingItems)
-                        {
-                            if (matchingItem != null)
-                            {
-                                total += Math.Max(1, matchingItem.StackObjectsCount);
-                            }
-                        }
+                        total += CountItemStacks(InventoryIndex.Items(Row._questController.InventoryController,
+                            Row._model.ItemTemplateIds[i]));
                     }
 
                     return total > int.MaxValue ? int.MaxValue : (int)total;
@@ -523,13 +559,13 @@ namespace ObjectsPreview.UI
                 return total;
             }
 
-            private static IEnumerable<Weapon> AssemblyCandidates(InventoryController controller, ConditionWeaponAssembly condition)
+            private IEnumerable<Weapon> AssemblyCandidates(InventoryController controller, ConditionWeaponAssembly condition)
             {
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string target in condition.target)
                 {
                     if (string.IsNullOrWhiteSpace(target) || !seen.Add(target)) continue;
-                    var items = controller.Inventory.GetAllItemByTemplate(target);
+                    var items = InventoryIndex.Items(controller, target);
                     if (items == null) continue;
                     foreach (Item item in items)
                     {
@@ -604,6 +640,8 @@ namespace ObjectsPreview.UI
                 if (_item == null || model == null) return new TooltipContent(UiText.ItemGoal);
                 var doc = new TooltipContent(SafeItemName(_item));
                 bool build = model.Kind == ObjectivePreviewKind.WeaponAssembly;
+                if (!build && _previewItems.Count == 1)
+                    doc.SingleItemId = _item.TemplateId;
                 bool placing = model.Action?.Kind == ObjectiveActionKind.LeaveItemAtLocation ||
                     model.Action?.Kind == ObjectiveActionKind.PlaceBeacon;
                 string label = build ? UiText.Ready : placing ? UiText.OnHand : UiText.Stash;
@@ -665,6 +703,7 @@ namespace ObjectsPreview.UI
                 List<AssemblyCheckLine> checks = null;
                 string summary = "";
                 string comparison = "";
+                var missingIds = new List<string>();
                 void Read()
                 {
                     if (seen == _revision && checks != null) return;
@@ -677,13 +716,22 @@ namespace ObjectsPreview.UI
                     comparison = "";
                     if (detail && Settings.WeaponAnalysis)
                     {
-                        try { comparison = CompareAssemblyOptions(condition, candidate); }
+                        try
+                        {
+                            missingIds.Clear();
+                            comparison = CompareAssemblyOptions(condition, candidate, missingIds);
+                        }
                         catch (Exception ex) { ObjectsPreviewPlugin.LogDebug("Assembly alternatives: " + ex.Message); }
                     }
                     seen = _revision;
                 }
 
                 doc.Bind(50, TooltipGlyph.Tool, () => { Read(); return summary; }, Revision);
+                if (missingIds.Count > 0)
+                {
+                    doc.MissingAssemblyParts = new HashSet<string>(missingIds, StringComparer.OrdinalIgnoreCase);
+                    doc.Group(UiText.MissingParts.TrimEnd(' ', ':', '：'), missingIds);
+                }
                 for (int i = 0; i < checks.Count; i++)
                 {
                     int index = i;
@@ -700,7 +748,7 @@ namespace ObjectsPreview.UI
                     doc.Bind(52, TooltipGlyph.Tool, () => { Read(); return comparison; }, Revision);
             }
 
-            private string CompareAssemblyOptions(ConditionWeaponAssembly condition, Weapon candidate)
+            private string CompareAssemblyOptions(ConditionWeaponAssembly condition, Weapon candidate, List<string> missingIds)
             {
                 var lines = new List<string>();
                 var controller = Row._itemController as InventoryController ?? Row._questController?.InventoryController;
@@ -712,13 +760,21 @@ namespace ObjectsPreview.UI
                 {
                     var owned = new List<string>();
                     var missing = new List<string>();
-                    foreach (string id in condition.containsItems.Distinct(StringComparer.OrdinalIgnoreCase))
+                    foreach (var group in condition.containsItems.Where(id => !string.IsNullOrEmpty(id))
+                        .GroupBy(id => id, StringComparer.OrdinalIgnoreCase))
                     {
-                        if (string.IsNullOrEmpty(id) || (candidate != null &&
-                            Inventory.AllSlotsContainItem(candidate, new[] { id }))) continue;
-                        var items = controller.Inventory.GetAllItemByTemplate(id);
-                        bool available = items != null && items.Any(item => item != null);
-                        (available ? owned : missing).Add(LocalizeBuildPart(id));
+                        string id = group.Key;
+                        int installed = candidate == null ? 0 : candidate.AllSlots.Count(slot =>
+                            slot?.ContainedItem?.TemplateId == id);
+                        int needed = group.Count() - installed;
+                        if (needed <= 0) continue;
+                        // Installed mods are also inventory items. Never count them twice.
+                        int available = Math.Max(0, CountItemStacks(InventoryIndex.Items(controller, id)) - installed);
+                        string name = LocalizeBuildPart(id);
+                        if (available > 0) owned.Add(name + (needed > 1 ? " × " + Math.Min(available, needed) : ""));
+                        if (available >= needed) continue;
+                        missingIds.Add(id);
+                        missing.Add(name + (needed - available > 1 ? " × " + (needed - available) : ""));
                     }
                     if (owned.Count > 0) lines.Add(UiText.OwnedParts + string.Join(" / ", owned));
                     if (missing.Count > 0) lines.Add(UiText.MissingParts + string.Join(" / ", missing));
@@ -806,12 +862,16 @@ namespace ObjectsPreview.UI
                 }
                 if (condition.containsItems != null)
                 {
-                    for (int i = 0; i < condition.containsItems.Length; i++)
+                    foreach (var group in condition.containsItems.Where(id => !string.IsNullOrEmpty(id))
+                        .GroupBy(id => id, StringComparer.OrdinalIgnoreCase))
                     {
-                        string templateId = condition.containsItems[i];
-                        bool passed = weapon != null && Inventory.AllSlotsContainItem(weapon, new[] { templateId });
+                        int needed = group.Count();
+                        bool passed = weapon != null && (needed == 1
+                            ? Inventory.AllSlotsContainItem(weapon, new[] { group.Key })
+                            : weapon.AllSlots.Count(slot => slot?.ContainedItem?.TemplateId == group.Key) >= needed);
+                        string quantity = needed > 1 ? " × " + needed : "";
                         checks.Add(new AssemblyCheckLine(
-                            UiText.IncludesMod + SafeLocalize(templateId + " Name"), passed));
+                            UiText.IncludesMod + SafeLocalize(group.Key + " Name") + quantity, passed));
                     }
                 }
                 return checks;

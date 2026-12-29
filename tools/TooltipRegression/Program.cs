@@ -177,7 +177,9 @@ foreach (var zh in new[] { true, false })
             }
         }
     }
-    Check(quests >= 866 && objectives >= 2530 && shapes.Count >= 28 && groups > 0, "incomplete 5.0 fixture set");
+    if (args.Length == 3 && args[1] == "--addon")
+        Check(quests == int.Parse(args[2]) && objectives >= quests && cases == objectives * 8, "incomplete addon fixture set");
+    else Check(quests >= 866 && objectives >= 2530 && shapes.Count >= 28 && groups > 0, "incomplete 5.0 fixture set");
     Console.WriteLine($"PASS ({(zh ? "zh" : "en")}): {quests} quests, {objectives} objectives, {shapes.Count} counter shapes, {groups} media groups, {cases} simulated layouts.");
 }
 

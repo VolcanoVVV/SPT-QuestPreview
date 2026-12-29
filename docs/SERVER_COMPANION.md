@@ -1,6 +1,6 @@
 # 服务端伴随组件与第三方区域接入
 
-`Volcano-QuestPreview.Server.dll` 是 SPT 5.0 / .NET 10 的可选只读组件。它不替代客户端，只提供 `/objects-preview/metadata`，让客户端取得所有服务端 Mod 处理后的最终任务地图、区域 ID 和可用几何。
+`Volcano-QuestPreview.Server.dll` 是 SPT 5.0 / .NET 10 的可选只读组件。它通过 `/objects-preview/metadata` 和 `/objects-preview/metadata/delta` 提供所有服务端 Mod 处理后的任务地图、区域 ID 和可用几何。
 
 ## 安装与响应
 
@@ -83,6 +83,6 @@ ZoneMetadataSourceRegistry.Register(new MyQuestZoneSource());
 - 同一地图和区域 ID 会去重；使用稳定 ID。
 - 服务器无法提供的原版触发器仍可只出现在 `locationZoneIds`，由客户端进入地图后读取 `TriggerWithId` / Collider 并缓存。
 
-## 1.1.0 同步兼容性
+## 1.2.0 同步兼容性
 
-客户端每 60 秒检查一次。相同版本且 ETag 匹配时，服务端复用空增量响应，客户端保留已有任务、区域和触发器目录。重启后版本号相同但 ETag 不同时，下发完整快照。旧组件缺少增量接口时仍可使用完整接口。两端 GUID 与 schema 1 保持不变。
+首次加载完成后，客户端在局外每 60 秒检查一次。战局内暂停常规刷新，返回菜单后恢复，首次加载尚未成功时仍可重试。相同版本且 ETag 匹配时，服务端复用空增量响应，客户端保留已有任务、区域和触发器目录。重启后版本号相同但 ETag 不同时，下发完整快照。旧组件缺少增量接口时仍可使用完整接口。两端 GUID 与 schema 1 保持不变。

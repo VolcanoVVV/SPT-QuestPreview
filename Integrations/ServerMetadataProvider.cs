@@ -120,12 +120,14 @@ namespace ObjectsPreview.Integrations
             }
         }
 
-        internal static void Tick()
+        internal static bool ShouldPoll(bool inRaid, bool loaded) => !inRaid || !loaded;
+
+        internal static void Tick(bool inRaid)
         {
             int generation;
             lock (Gate)
             {
-                if (!_started || _loading || DateTime.UtcNow < _nextAttemptUtc) return;
+                if (!_started || _loading || !ShouldPoll(inRaid, _loaded) || DateTime.UtcNow < _nextAttemptUtc) return;
 
                 // BepInEx Awake runs before the SPT HTTP client is ready. The Host
                 // compatibility field is not populated on every SPT 4.1 path, so

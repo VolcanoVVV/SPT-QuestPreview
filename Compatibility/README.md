@@ -4,6 +4,8 @@
 
 |入口|职责|
 |---|---|
+|[客户端扩展](Client/QuestPreviewApi.cs)|允许其他模组补充目标地图和攻略短句，见[接口和使用示例](../docs/ADDONS.md)|
+|[任务界面](Client/TaskUiAdapters.cs)|检测到 Quest Tracker 或 Task List Fixes 后，分别处理预览右键与任务列表排序|
 |[Configuration Manager](ConfigurationManager/ConfigMenu.cs)|通过设置标签提供中英文标题、分组、名称和说明，保留配置键。游戏语言变更时刷新已打开的 F12 菜单|
 |[DynamicMaps](DynamicMaps/)|版本接口、定位、预览图层、范围边界、持续定位光圈和返回。版本差异先查 DynamicMapsVersionAdapter 与 DynamicMapsApi|
 |[ZoneMetadataSources](Server/ZoneMetadataSources.cs)|公开 IZoneMetadataSource 与 ZoneMetadataSourceRegistry，按接口、约定方法及结构化 JSON 发现区域。已有来源优先|

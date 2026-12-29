@@ -22,10 +22,12 @@ namespace ObjectsPreview.UI
         private List<TooltipGroupPage> _groups;
         private int _index;
         private int _pageStart = -1;
+        private readonly ItemIconCache.Batch _iconsBatch = new();
         private readonly TooltipPageLoadState _load = new TooltipPageLoadState();
 
         public void ResetForReuse()
         {
+            _iconsBatch.Cancel();
             _load.Reset();
             _groups = null;
             _items = null;
@@ -44,6 +46,7 @@ namespace ObjectsPreview.UI
         private void OnDisable()
         {
             TooltipRuntimeScheduler.Unregister(this);
+            _iconsBatch.Cancel();
             _load.Reset();
         }
 
@@ -80,6 +83,7 @@ namespace ObjectsPreview.UI
             _title.text = page.Group.Label;
             _title.color = page.Group.Forbidden ? new Color(1,.48f,.38f) : new Color(.94f,.80f,.40f);
             _range.text = _groups.Count > 1 ? $"{_index+1}/{_groups.Count}" : "";
+            _iconsBatch.Cancel();
             int version = _load.Begin(page.Count, Time.unscaledTime, Settings.ItemRotationInterval);
             for (int i = 0; i < _icons.Count; i++)
             {
@@ -90,14 +94,14 @@ namespace ObjectsPreview.UI
                 if (i >= page.Count) continue;
                 cell.GetComponent<Outline>().effectColor = _title.color;
                 string id = page.Group.Ids[page.Start + i];
-                TooltipItemLink.Bind(cell.GetComponent<Image>(), id);
+                TooltipItemLink.Bind(cell.GetComponent<Image>(), id, !page.Group.Forbidden);
                 string key = id + " ShortName";
                 string value = ObjectivePreviewController.SafeLocalize(key);
                 name.text = value == key ? id : value;
                 name.gameObject.SetActive(true);
                 icon.sprite = null;
                 icon.enabled = false;
-                ItemIconCache.Request(id, sprite =>
+                _iconsBatch.Request(id, sprite =>
                 {
                     if (this == null || !isActiveAndEnabled || version != _load.Version || icon == null) return;
                     if (sprite != null)
@@ -117,7 +121,7 @@ namespace ObjectsPreview.UI
             int count = Math.Min(_icons.Count, _items.Count - start);
             _title.text = _items[_index].Title;
             _counter.text = (_index + 1) + "/" + _items.Count;
-            TooltipItemLink.Bind(_preview, _items[_index].TemplateId);
+            TooltipItemLink.Bind(_preview, _items[_index].TemplateId, false);
             _preview.sprite = _items[_index].Sprite;
             _preview.enabled = _preview.sprite != null;
             if (start == _pageStart)
@@ -126,6 +130,7 @@ namespace ObjectsPreview.UI
                 return;
             }
             _pageStart = start;
+            _iconsBatch.Cancel();
             int version = _load.Begin(count, Time.unscaledTime, Settings.ItemRotationInterval);
             _range.text = TooltipLayout.Range(start, _icons.Count, _items.Count);
             for (int slot = 0; slot < _icons.Count; slot++)
@@ -147,7 +152,7 @@ namespace ObjectsPreview.UI
                 }
                 else
                 {
-                    ItemIconCache.Request(item.TemplateId,
+                    _iconsBatch.Request(item.TemplateId,
                         sprite => Apply(itemIndex, icon, name, sprite, version), true);
                 }
             }

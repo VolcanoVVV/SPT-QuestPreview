@@ -8,6 +8,7 @@ using EFT.UI;
 using EFT.UI.Screens;
 using HarmonyLib;
 using ObjectsPreview.Models;
+using ObjectsPreview.UI;
 using UnityEngine;
 
 namespace ObjectsPreview.Integrations
@@ -231,7 +232,7 @@ namespace ObjectsPreview.Integrations
                             !templates.TryGetValue(templateId, out var template)) continue;
                         var mount = template?.TryCast<ModTemplate>();
                         if (mount?.Slots == null || !AcceptsPart(mount, part.StringTemplateId)) continue;
-                        bool owned = inventory?.Inventory?.GetAllItemByTemplate(id)?.Any() == true;
+                        bool owned = InventoryIndex.Items(inventory, id)?.Any() == true;
                         candidates.Add((socket, id, owned, mount.CreditsPrice));
                     }
                 }
@@ -370,7 +371,7 @@ namespace ObjectsPreview.Integrations
         {
             try
             {
-                IEnumerable<Item> items = controller.Inventory.GetAllItemByTemplate(templateId);
+                IEnumerable<Item> items = InventoryIndex.Items(controller, templateId);
                 return items != null ? items.FirstOrDefault(item => item is Weapon) : null;
             }
             catch

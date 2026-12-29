@@ -12,6 +12,44 @@ namespace ObjectsPreview.UI
         private static Sprite _pin;
         private static Sprite _eye;
         private static Sprite _hoverFrame;
+#if IL2CPP
+        private static Sprite _starOutline;
+        private static Sprite _starFilled;
+
+        internal static Sprite Star(bool filled)
+        {
+            ref Sprite cached = ref (filled ? ref _starFilled : ref _starOutline);
+            if (cached != null) return cached;
+            const int size = 80;
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                double u = (2 * x + 1d) / size - 1;
+                double v = (2 * y + 1d) / size - 1 - .07;
+                // Fold the five identical arms onto the top point. A dark rim
+                // keeps both variants legible over bright item art.
+                double a = Math.IEEERemainder(Math.Atan2(u, v), 2 * Math.PI / 5);
+                double edge = Math.Sqrt(u*u + v*v) * (Math.Cos(a) + 2.36 * Math.Abs(Math.Sin(a)));
+                pixels[y * size + x] = edge > 1.03 ? Color.clear :
+                    edge > .86 || (!filled && edge < .57) ? new Color(.065f,.07f,.07f,.94f) : Color.white;
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true);
+            try
+            {
+                texture.wrapMode = TextureWrapMode.Clamp;
+                texture.filterMode = FilterMode.Trilinear;
+                texture.SetPixels(pixels);
+                texture.Apply(true, true);
+                return cached = Sprite.Create(texture, new Rect(0, 0, size, size), new Vector2(.5f, .5f), 100f);
+            }
+            catch
+            {
+                Object.Destroy(texture);
+                throw;
+            }
+        }
+#endif
 
         internal static Color PinTint => new Color(0.18f, 1f, 0.06f, 1f);
         internal static Color EyeTint => new Color(1f, 0.83f, 0.42f, 1f);
@@ -128,6 +166,10 @@ namespace ObjectsPreview.UI
             Release(ref _pin);
             Release(ref _eye);
             Release(ref _hoverFrame);
+#if IL2CPP
+            Release(ref _starOutline);
+            Release(ref _starFilled);
+#endif
         }
 
         private static void Release(ref Sprite sprite)

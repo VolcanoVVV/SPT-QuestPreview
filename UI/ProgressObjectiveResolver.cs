@@ -18,6 +18,8 @@ namespace ObjectsPreview.UI
         private static readonly Dictionary<string, List<Action<Sprite>>> TraderIconRequests =
             new Dictionary<string, List<Action<Sprite>>>(StringComparer.OrdinalIgnoreCase);
         private static int _generation;
+        private static readonly Dictionary<EAreaType, Sprite> AreaIcons = new();
+        private static float _nextAreaSearch;
 
         internal static bool TryGetCurrent(
             ProgressObjectivePreview preview,
@@ -148,11 +150,20 @@ namespace ObjectsPreview.UI
             // The task screen may be opened before HideoutRepresentation is created.
             // AreaTemplate is a ScriptableObject, so its native facility icon can still
             // be reused without entering the hideout first when the template is loaded.
-            AreaTemplate[] templates = Resources.FindObjectsOfTypeAll<AreaTemplate>();
-            AreaTemplate template = templates.FirstOrDefault(value =>
-                value != null && value.Type == areaType && value.AreaIcon != null);
-            sprite = template != null ? template.AreaIcon : null;
-            return sprite != null;
+            if (AreaIcons.TryGetValue(areaType, out sprite) && sprite != null) return true;
+            float now = Time.unscaledTime;
+            if (now < _nextAreaSearch) return false;
+            _nextAreaSearch = now + 2f;
+            AreaIcons.Clear();
+            var templates = Resources.FindObjectsOfTypeAll<AreaTemplate>();
+            int count = templates.Length;
+            for (int i = 0; i < count; i++)
+            {
+                var template = templates[i];
+                if (template == null || template.AreaIcon == null || AreaIcons.ContainsKey(template.Type)) continue;
+                AreaIcons.Add(template.Type, template.AreaIcon);
+            }
+            return AreaIcons.TryGetValue(areaType, out sprite) && sprite != null;
         }
 
         internal static void RequestTraderIcon(
@@ -246,6 +257,8 @@ namespace ObjectsPreview.UI
         {
             _generation++;
             TraderIconCache.Clear();
+            AreaIcons.Clear();
+            _nextAreaSearch = 0f;
             TraderIconRequests.Clear();
         }
 

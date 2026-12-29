@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+    [string]$AddonQuestPath,
     [string]$GamePath = 'V:\EFToffline\EFToffline - 4.1debug'
 )
 $ErrorActionPreference = 'Stop'
@@ -46,9 +47,11 @@ try {
     Check ($modMetadataTypes[0].IsPublic) 'SPT can discover the public mod metadata type'
     $modMetadata = [Activator]::CreateInstance($modMetadataTypes[0])
     Check ($modMetadata.ModGuid -ceq 'com.volcano.questpreview' -and $modMetadata.Name -ceq 'Volcano-QuestPreview') 'IModMetadata.ModGuid matches the Forge registration and client'
-    Check ($modMetadata.Version.ToString() -eq '1.1.0') 'mod metadata reports the component version'
+    Check ($modMetadata.Version.ToString() -eq '1.2.0') 'mod metadata reports the component version'
     if ($be) {
         Check ($modMetadata.SptVersion.IsSatisfied('5.0.0-BLEEDINGEDGEMODS')) 'metadata accepts the SPT 5.0 BE prerelease'
+        Check ($modMetadata.SptVersion.IsSatisfied('5.0.0') -and $modMetadata.SptVersion.IsSatisfied('5.0.1')) 'metadata accepts SPT 5.0 stable and patch builds'
+        Check (!$modMetadata.SptVersion.IsSatisfied('5.1.0-beta.1') -and !$modMetadata.SptVersion.IsSatisfied('5.1.0')) 'metadata excludes the next minor series including prereleases'
         Check (-not $modMetadata.SptVersion.IsSatisfied('4.1.0')) 'BE metadata excludes 4.1'
     } else {
         Check ($modMetadata.SptVersion.ToString() -eq '~4.1.0') 'mod metadata targets SPT 4.1'
@@ -319,7 +322,7 @@ public sealed class ObjectsPreviewServerTestProviderV2 : IServiceProvider
     $delta = $deltaJson | ConvertFrom-Json
 
     Check ($metadata.schemaVersion -eq 1) 'server schema is versioned'
-    Check ($metadata.componentVersion -eq '1.1.0') 'transport metadata reports the 1.1.0 component version'
+    Check ($metadata.componentVersion -eq '1.2.0') 'transport metadata reports the 1.2.0 component version'
     Check ($metadata.revision -gt 0 -and $metadata.etag.Length -gt 0 -and $metadata.full) 'full metadata carries a stable revision and etag'
     Check (-not $delta.full -and $delta.baseRevision -eq $metadata.revision -and $delta.revision -eq $metadata.revision) 'incremental metadata accepts an unchanged client baseline'
     Check ($deltaJson.Length -lt $json.Length -and !$delta.locationZoneIds.Count -and !$delta.zones.Count -and !$delta.quests.Count) 'unchanged response omits catalog and geometry'
@@ -356,6 +359,39 @@ public sealed class ObjectsPreviewServerTestProviderV2 : IServiceProvider
     Check ($handled.Count -eq 2 -and
         ($handled.route -contains '/objects-preview/metadata') -and
         ($handled.route -contains '/objects-preview/metadata/delta')) 'SPT router exposes stable full and incremental metadata paths'
+    if ($AddonQuestPath) {
+        $source = Get-Content -LiteralPath $AddonQuestPath -Raw -Encoding utf8
+        $inputQuests = $source | ConvertFrom-Json -AsHashtable -Depth 100
+        $converters = [Array]::CreateInstance($registratorType, 1)
+        $converters[0] = [Activator]::CreateInstance($core.GetType('SPTarkov.Server.Core.Utils.Json.SptJsonConverterRegistrator',$true))
+        $addonJson = [Activator]::CreateInstance($jsonUtilType, [object[]]@(,$converters))
+        $extra = $addonJson.Deserialize($source, $questDictionaryType)
+        Check ($extra.Count -gt 0 -and $extra.Count -eq $inputQuests.Count) 'SPT loaded all addon templates'
+        $totalGoals = 0
+        foreach ($pair in $extra.GetEnumerator()) {
+            $id = $pair.Key.ToString()
+            $goals = $pair.Value.Conditions.AvailableForFinish
+            $expected = $inputQuests[$id].conditions.AvailableForFinish
+            Check ($goals.Count -eq $expected.Count) "objective count $id"
+            for ($i = 0; $i -lt $goals.Count; $i++) {
+                Check ($goals[$i].ConditionType -ceq $expected[$i].conditionType -and
+                    $goals[$i].Id.ToString() -eq $expected[$i].id) "objective type and ID $id/$i"
+                if ($expected[$i].counter) {
+                    Check ($goals[$i].Counter.Conditions.Count -eq $expected[$i].counter.conditions.Count) "counter children $id/$i"
+                }
+                $totalGoals++
+            }
+        }
+        $templateType.GetProperty('Quests').SetValue($template, $extra)
+        $addon = [Activator]::CreateInstance($serviceType, [object[]]@($template, $provider, $addonJson))
+        $payload = $serviceType.GetMethod('BuildJson', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($addon, $null) | ConvertFrom-Json
+        Check ($payload.schemaVersion -eq 1 -and $payload.quests.Count -eq $extra.Count) 'addon metadata generated'
+        $exportedIds = [Collections.Generic.HashSet[string]]::new([string[]]$payload.quests.id)
+        foreach ($id in $inputQuests.Keys) {
+            Check ($exportedIds.Contains($id)) "missing metadata record $id"
+        }
+        Write-Output "SPT parsed $($extra.Count) quests, $totalGoals objectives. QuestPreview exported $($payload.quests.Count) metadata records."
+    }
     Write-Output "PASS: $script:passed server component assertions ($Configuration)."
 } finally {
     [AppDomain]::CurrentDomain.remove_AssemblyResolve($resolver)

@@ -133,9 +133,26 @@ namespace ObjectsPreview.UI
                 return areas.Count > 0;
             }
 
+            private void RequestArea()
+            {
+                if (Settings.Learning != AreaLearningMode.OnDemand || !DynamicMapsBridge.IsAvailable ||
+                    !DynamicMapsBridge.IsInRaid || Row._model == null) return;
+                var zones = Row._model.Combat?.ZoneIds;
+                if (zones == null || zones.Count == 0)
+                {
+                    // Point previews already prefer exact static / server locations.
+                    // Only combat objectives can use a boundary instead of that point.
+                    if (StaticObjectiveLocationProvider.TryGetLocations(Row._condition, out _)) return;
+                    zones = SpatialObjectiveResolver.GetZoneIds(Row._condition);
+                }
+                if (zones.Count > 0)
+                    AreaGeometryProvider.RequestPreview(zones, Row._model.MapInternalNames);
+            }
+
             private TooltipContent BuildLocationPreviewTooltip()
             {
                 if (IsTravelPreview) return BuildTravelTooltip();
+                RequestArea();
                 _mapPreviewPages.Clear();
                 if (TryStoryAreas(out var storyAreas))
                 {
@@ -286,6 +303,7 @@ namespace ObjectsPreview.UI
 
             private void FocusMap()
             {
+                RequestArea();
                 if (TryStoryAreas(out var rooms))
                 {
                     if (DynamicMapsBridge.TryFocusAreas(Row._quest, Row._condition, rooms, _mapCandidateIndex,

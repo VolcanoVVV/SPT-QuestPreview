@@ -94,6 +94,9 @@ namespace ObjectsPreview.Integrations
             }
         }
 
+#if IL2CPP
+        internal static bool IsInRaid => RuntimeApi.InRaid;
+#else
         internal static bool IsInRaid
         {
             get
@@ -110,6 +113,8 @@ namespace ObjectsPreview.Integrations
                 }
             }
         }
+
+#endif
 
         internal static bool CanOfferLocations(Condition condition)
         {

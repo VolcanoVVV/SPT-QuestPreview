@@ -60,6 +60,8 @@
     <Compile Include="Integrations\ExtractionPreviewProvider.cs" />
     <Compile Include="Integrations\ObjectiveNavigationBridge.cs" />
     <Compile Include="Integrations\AreaGeometryProvider.cs" />
+    <Compile Include="Integrations\RaidAreaLearning.cs" />
+    <Compile Include="RuntimePerformance.cs" />
     <Compile Include="Integrations\ArtilleryAreaProvider.cs" />
     <Compile Include="Integrations\CombatPortraitProvider.cs" />
     <Compile Include="Integrations\ServerMetadataProvider.cs" />
@@ -90,6 +92,7 @@
     <Compile Include="UI\ArenaObjectiveFormatter.cs" />
     <Compile Include="UI\StatusObjectiveFormatter.cs" />
     <Compile Include="UI\ItemIconCache.cs" />
+    <Compile Include="UI\InventoryIndex.cs" />
     <Compile Include="UI\TooltipLayout.cs" />
     <Compile Include="UI\TooltipPool.cs" />
     <Compile Include="UI\ObjectiveRuntimeScheduler.cs" />

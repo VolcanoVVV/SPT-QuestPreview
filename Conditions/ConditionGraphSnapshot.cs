@@ -59,7 +59,7 @@ namespace ObjectsPreview.Conditions
             return false;
         }
 
-        internal void AddMapInternalNames(List<string> destination)
+        internal void AddMapInternalNames(List<string> destination, bool preserveVariants = false)
         {
             if (destination == null)
                 return;
@@ -73,7 +73,7 @@ namespace ObjectsPreview.Conditions
                 if (targets == null)
                     continue;
                 for (int targetIndex = 0; targetIndex < targets.Length; targetIndex++)
-                    AddUnique(MapNameCatalog.Canonicalize(targets[targetIndex]), destination);
+                    AddUnique(preserveVariants ? targets[targetIndex] : MapNameCatalog.Canonicalize(targets[targetIndex]), destination);
             }
         }
 

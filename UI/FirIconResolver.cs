@@ -15,6 +15,7 @@ namespace ObjectsPreview.UI
         };
 
         private static Sprite _cachedSprite;
+        private static float _nextSearch;
 
         internal static bool TryGetSprite(out Sprite sprite)
         {
@@ -24,6 +25,13 @@ namespace ObjectsPreview.UI
                 return true;
             }
 
+            float now = Time.unscaledTime;
+            if (now < _nextSearch)
+            {
+                sprite = null;
+                return false;
+            }
+            _nextSearch = now + .5f;
             if (TryGetSerializedSprite(
                     "EFT.UI.DragAndDrop.QuestItemViewPanel, Assembly-CSharp",
                     "_foundInRaidSprite",
@@ -49,6 +57,7 @@ namespace ObjectsPreview.UI
         internal static void Shutdown()
         {
             _cachedSprite = null;
+            _nextSearch = 0f;
         }
 
         private static bool TryGetSerializedSprite(string typeName, string fieldName, out Sprite sprite)

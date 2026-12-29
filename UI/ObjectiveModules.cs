@@ -103,7 +103,9 @@ namespace ObjectsPreview.UI
 
         private static void Equipment(ObjectivePreviewModel m, TooltipContent doc)
         {
-            if (m.AssemblyParts.Count > 0) doc.Group(UiText.SpecifiedMods, m.AssemblyParts);
+            if (m.AssemblyParts.Count > 0)
+                doc.Group(UiText.SpecifiedMods, doc.MissingAssemblyParts == null ? m.AssemblyParts :
+                    m.AssemblyParts.FindAll(id => !doc.MissingAssemblyParts.Contains(id)));
             if (m.Combat != null) return; // Combat also shows per-condition live inventory checks.
             for (int i = 0; i < m.Equipment.Count; i++)
             {
@@ -147,6 +149,11 @@ namespace ObjectsPreview.UI
             if (Settings.OriginalText && !m.GuideReplacesDescription && doc.Title != m.Description?.Trim())
                 doc.Add(90, TooltipGlyph.Notes, m.Description);
             doc.Add(91, TooltipGlyph.Notes, m.Guide);
+#if IL2CPP
+            if (ObjectiveCellInput.Expanded && Settings.ExtraConditions)
+                foreach (string note in Addons.QuestPreviewApi.Notes(m.QuestId, m.ConditionId))
+                    doc.Add(92, TooltipGlyph.Notes, note);
+#endif
             if (ObjectiveCellInput.Expanded && Settings.Hints)
                 doc.Add(99, TooltipGlyph.None, Settings.PinEnabled ? UiText.Controls : UiText.ControlsWithoutPin);
         }

@@ -7,7 +7,7 @@ $client = Join-Path $root 'IL2CPP/bin/Release/net10.0'
 $server = Join-Path $root 'ServerMod/ObjectsPreview.Server/bin/BE/Release/net10.0'
 $clientPath = 'BepInEx/plugins/Volcano-QuestPreview/'
 $serverPath = 'SPT_Runtime/user/mods/Volcano-QuestPreview/'
-$version = '1.1.0'
+$version = '1.2.0'
 if (!$DeploymentReport) {
     $DeploymentReport = Get-ChildItem (Join-Path $root 'artifacts/deployment-backups/*/deployment.json') -File |
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName

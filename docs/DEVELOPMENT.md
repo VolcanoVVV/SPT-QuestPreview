@@ -7,9 +7,9 @@
 | `Conditions/` | 条件树遍历、类型模板、主预览分类和空间目标解析 |
 | `Models/` | UI 与解析器之间使用的预览模型 |
 | `UI/` | 任务行按钮、统一 Tooltip、分页图标、区域图和原生界面入口 |
-| [Compatibility/](../Compatibility/README.md) | Dynamic Maps、VisitAPI、WTT 和第三方区域来源 |
+| [Compatibility/](../Compatibility/README.md) | [客户端扩展](ADDONS.md)、任务列表适配、Dynamic Maps、VisitAPI、WTT 和第三方区域来源 |
 | `Integrations/` | 服务端元数据、离线坐标、角色图、自定义说明与枪匠推荐 |
-| `Patches/` | `QuestObjectiveView` 生命周期和可选隐藏目标补丁 |
+| `Patches/` | 任务行、隐藏目标、剧情和选图页。5.0 使用 SPTushonka 的 ModulePatch，逐项注册和卸载 |
 | `Data/` | 运行时 JSONC、角色图片与来源说明 |
 | `ServerMod/ObjectsPreview.Server/` | SPT 4.1 与 5.0 BE 的 .NET 10 只读伴随组件 |
 | `tools/` | 条件审计、回归检查、构建与部署 |

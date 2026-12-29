@@ -128,7 +128,6 @@ namespace ObjectsPreview.UI
             {
                 controller = view.gameObject.AddComponent<ObjectivePreviewController>();
             }
-            ObjectiveRuntimeScheduler.Register(controller);
             controller.Bind(view, quest, condition, questController, itemController, view._description, view._icon);
         }
 
@@ -156,6 +155,13 @@ namespace ObjectsPreview.UI
                         !((changes & Settings.Refresh.Progress) != 0 && controller._active is ProgressRenderer) &&
                         !((changes & Settings.Refresh.Gunsmith) != 0 && controller._model?.Kind == ObjectivePreviewKind.WeaponAssembly))
                         continue;
+                    // Native quest rows may remain pooled while their screen is hidden.
+                    // A story slot, however, is itself activated by Bind.
+                    if (controller._view is QuestObjectiveView && !controller.isActiveAndEnabled)
+                    {
+                        controller._refreshOnEnable = true;
+                        continue;
+                    }
                     try
                     {
                         controller.Bind(
@@ -187,6 +193,7 @@ namespace ObjectsPreview.UI
 
         internal void ReleaseBinding()
         {
+            _refreshOnEnable = false;
             Instances.Remove(this);
             ObjectiveRuntimeScheduler.Unregister(this);
             ResetPresentation();
@@ -208,14 +215,28 @@ namespace ObjectsPreview.UI
             _itemRenderer?.UnsubscribeInventoryEvents();
         }
 
+        private bool _refreshOnEnable;
+
         private void OnEnable()
         {
+            if (_binding) return;
+            if (_refreshOnEnable && _view != null)
+            {
+                try { Bind(_view, _quest, _condition, _questController, _itemController, _description, _sourceIcon); }
+                catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("deferred row refresh", ex); }
+                return;
+            }
+            if (_active == null) return;
             ObjectiveRuntimeScheduler.Register(this);
+            try { _itemRenderer?.Resume(); }
+            catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("resume row", ex); }
         }
 
         private void OnDisable()
         {
             ObjectiveRuntimeScheduler.Unregister(this);
+            try { _itemRenderer?.Suspend(); }
+            catch (Exception ex) { ObjectsPreviewPlugin.WarnOnce("suspend row", ex); }
         }
 
         internal void TickScheduled() => _active?.Tick();
@@ -240,7 +261,35 @@ namespace ObjectsPreview.UI
 
         internal bool HasPreview => _hostIcon != null && _hostIcon.gameObject.activeInHierarchy;
 
+        private bool _binding;
+
         internal void Bind(
+            Component view,
+            Quest quest,
+            Condition condition,
+            QuestController questController,
+            ItemController itemController,
+            TMP_Text description, Image sourceIcon)
+        {
+            long start = RuntimePerformance.StartPart();
+            _binding = true;
+            _refreshOnEnable = false;
+            ObjectiveRuntimeScheduler.Unregister(this);
+            try
+            {
+                BindRow(view, quest, condition, questController, itemController, description, sourceIcon);
+                if (_active == null) return;
+                if (isActiveAndEnabled) ObjectiveRuntimeScheduler.Register(this);
+                else _itemRenderer?.Suspend();
+            }
+            finally
+            {
+                _binding = false;
+                RuntimePerformance.Record(RuntimePerformance.Part.Bind, start);
+            }
+        }
+
+        private void BindRow(
             Component view,
             Quest quest,
             Condition condition,
@@ -298,7 +347,7 @@ namespace ObjectsPreview.UI
             _active = SelectRenderer(_model.Kind);
             _active.Render(_model.Kind);
 
-            ObjectsPreviewPlugin.LogDebug(string.Format(
+            if (Settings.IsDebugLoggingEnabled) ObjectsPreviewPlugin.LogDebug(string.Format(
                 "Bound preview quest={0}, condition={1}, kind={2}, targets={3}",
                 _model.QuestId,
                 _model.ConditionId,

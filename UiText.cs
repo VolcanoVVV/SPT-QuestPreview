@@ -455,6 +455,17 @@ namespace ObjectsPreview
         internal static string NotEqual => Pick("不等于 ", "Not ");
 
         // TooltipItemLink
+        internal static string MapEmpty => Pick("此地点暂无匹配的未完成目标", "No unfinished objectives match this location.");
+        internal static string MapDay => Pick("工厂 · 白天", "Factory · Day");
+        internal static string MapNight => Pick("工厂 · 夜间", "Factory · Night");
+        internal static string MenuHint => Pick("右键打开物品菜单", "Right-click for item menu");
+        internal static string MapSummary => Pick("地图任务", "Map objectives");
+        internal static string MapListControls => Pick("中键固定   滚轮阅读   Esc 关闭", "MMB pin   Scroll to read   Esc close");
+        internal static string MapListControlsWithoutPin => Pick("滚轮阅读   Esc 关闭", "Scroll to read   Esc close");
+        internal static string MapUnavailable => Pick("任务列表尚未就绪", "Quest list not ready yet.");
+        internal static string AddWishlist => Pick("加入愿望单（任务）", "Add to wishlist (Quests)");
+        internal static string RemoveWishlist => Pick("从愿望单移除", "Remove from wishlist");
+        internal static string WishlistFailed => Pick("未能更新愿望单，请稍后重试", "Could not update wishlist. Try again later.");
         internal static string InspectHint => Pick("\n<size=85%><color=#DCC583>双击查看详情</color></size>", "\n<size=85%><color=#DCC583>Double-click to inspect</color></size>");
 
         // UnifiedObjectiveTooltip

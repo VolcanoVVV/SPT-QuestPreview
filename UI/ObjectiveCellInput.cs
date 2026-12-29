@@ -23,6 +23,9 @@ namespace ObjectsPreview.UI
         private Func<IList<ObjectiveTooltipVisualPage>> _tooltipVisualPages;
         private readonly TileClicks _clicks = new TileClicks();
         private static ObjectiveCellInput _tooltipOwner;
+        // MonoBehaviour inherits Il2CppSystem.Object.ReferenceEquals on SPT 5.
+        // A managed null pattern keeps idle frames out of native interop.
+        internal static bool HasOwner => _tooltipOwner is not null;
         private static readonly HoverState Hover = new HoverState();
         private static bool _presenting;
         internal static bool Pinned => Hover.Pinned;
@@ -30,6 +33,18 @@ namespace ObjectsPreview.UI
         private static bool _overPanel;
         private static float _leaveAt;
         private static int _mediaStep;
+        internal static bool PointerOverPanel => Expanded && _overPanel;
+
+        internal void RefreshIfExpanded()
+        {
+            if (Expanded && ReferenceEquals(_tooltipOwner, this)) Present();
+        }
+
+        internal void RefreshIfVisible()
+        {
+            if (Hover.Visible && ReferenceEquals(_tooltipOwner, this)) Present();
+        }
+
         internal static bool AutoRotate => Settings.Rotate && !Pinned && !_overPanel;
         internal static void QueueMediaStep(int step) => _mediaStep = step;
 
@@ -40,6 +55,12 @@ namespace ObjectsPreview.UI
             _leaveAt = inside || Pinned ? 0 : Time.unscaledTime + .25f;
         }
         internal static int PageStep { get; private set; }
+
+        internal static void CancelHoverWithin(Transform panel)
+        {
+            if (!Pinned && _tooltipOwner != null && _tooltipOwner.transform.IsChildOf(panel))
+                CloseActive();
+        }
 
         internal static void CloseActive()
         {
@@ -61,7 +82,7 @@ namespace ObjectsPreview.UI
             PageStep = _mediaStep;
             _mediaStep = 0;
             var current = _tooltipOwner;
-            if (ReferenceEquals(current, null)) return;
+            if (current is null) return;
             try
             {
                 if (Input.GetMouseButtonDown(2)) _suppressPin = Pinned;
@@ -181,7 +202,9 @@ namespace ObjectsPreview.UI
 
         internal void ShowTooltip()
         {
-            ClaimTooltip();
+            // A stock or map refresh can arrive during the pointer's exit delay.
+            // Only real pointer activity should cancel that pending close.
+            if (!ReferenceEquals(_tooltipOwner, this)) ClaimTooltip();
             Hover.MarkVisible();
             var text = _tooltipText?.Invoke();
             if (text == null)
@@ -195,6 +218,10 @@ namespace ObjectsPreview.UI
             }
             QuestObjectiveView view = GetComponentInParent<QuestObjectiveView>();
             TMP_Text styleSource = view != null ? view._description : GetComponentInParent<TMP_Text>();
+#if IL2CPP
+            if (styleSource == null && text.ListOnly)
+                styleSource = GetComponentInParent<LocationButton>()?._infoText;
+#endif
             UnifiedObjectiveTooltip.Show(text, GetComponent<RectTransform>(), styleSource,
                 _tooltipVisualPages != null ? _tooltipVisualPages() : null);
         }
